@@ -163,7 +163,20 @@ def _evaluate_single_model(
     max_model_len_override: int | None,
     gpu_memory_utilization: float,
     seed: int,
+    completed_keys: set[tuple[str, int, str]] | None = None,
+    on_cell_done: Any = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    skip_keys = completed_keys or set()
+    needed = [
+        (n, s)
+        for n in catalog_sizes
+        for s in strategies
+        if (cfg.alias, n, s) not in skip_keys
+    ]
+    if not needed:
+        print(f"[RESUME] Skipping {cfg.display_name} — all requested cells already checkpointed.", flush=True)
+        return [], []
+
     llm = None
     tokenizer = None
     sampling_params = None
@@ -194,6 +207,8 @@ def _evaluate_single_model(
 
     try:
         for catalog_size in catalog_sizes:
+            if all((cfg.alias, catalog_size, s) in skip_keys for s in strategies):
+                continue
             catalog, tasks = load_mcptoolbench_or_synthetic(
                 catalog_size=catalog_size,
                 num_tasks=num_tasks,
@@ -211,6 +226,10 @@ def _evaluate_single_model(
             dataset_source = tasks[0].source if tasks else "synthetic"
 
             for strategy in strategies:
+                if (cfg.alias, catalog_size, strategy) in skip_keys:
+                    print(f"[RESUME] Skipping {cfg.display_name} N={catalog_size} {strategy}", flush=True)
+                    continue
+                cell_t0 = time.perf_counter()
                 turn_latencies_ms: list[float] = []
                 turn_ttft_ms: list[float] = []
                 total_prompt_tokens = 0
@@ -395,60 +414,60 @@ def _evaluate_single_model(
                     _bootstrap_ci95(per_task_turn_acc, seed=seed) if mode != "tokenizer" else (None, None)
                 )
 
-                summary_rows.append(
-                    {
-                        "model": cfg.model_id,
-                        "model_alias": cfg.alias,
-                        "model_family": cfg.family,
-                        "display_name": cfg.display_name,
-                        "supports_system_role": supports_system_role,
-                        "max_model_len": effective_max_len,
-                        "mode": mode,
-                        "dataset_source": dataset_source,
-                        "catalog_size": catalog_size,
-                        "real_tool_count": real_tool_count,
-                        "real_tool_pct": round(real_tool_count / max(catalog_size, 1), 4),
-                        "strategy": strategy,
-                        "num_tasks": len(tasks),
-                        "avg_turns_per_task": round(avg_turns, 2),
-                        "tool_output_tokens": tool_output_tokens,
-                        "retrieve_top_k": retrieve_top_k,
-                        "retriever": retriever_mode,
-                        "block_size": block_size,
-                        "retriever_recall_at_k": round(retriever_hits / max(total_turns, 1), 4),
-                        "tool_match_acc": round(tool_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
-                        "strict_tool_acc": round(strict_tool_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
-                        "arg_match_acc": round(arg_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
-                        "turn_acc": round(turn_exact_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
-                        "turn_acc_ci95": [round(acc_ci_lo, 4), round(acc_ci_hi, 4)] if acc_ci_lo is not None else None,
-                        "fresh_turn_acc": round(fresh_matches / max(fresh_turns, 1), 4) if (mode != "tokenizer" and fresh_turns) else None,
-                        "reused_turn_acc": round(reused_matches / max(reused_turns, 1), 4) if (mode != "tokenizer" and reused_turns) else None,
-                        "long_range_recall_acc": round(long_range_matches / max(long_range_turns, 1), 4) if (mode != "tokenizer" and long_range_turns) else None,
-                        "task_acc": round(task_exact_matches / max(len(tasks), 1), 4) if mode != "tokenizer" else None,
-                        "avg_prompt_tokens": round(total_prompt_tokens / max(total_turns, 1), 1),
-                        "avg_uncached_prefill_tokens": round(total_uncached_prefill_tokens / max(total_turns, 1), 1),
-                        "uncached_prefill_ci95": [round(unc_ci_lo, 1), round(unc_ci_hi, 1)],
-                        "total_uncached_prefill_tokens": total_uncached_prefill_tokens,
-                        "total_block_cached_tokens": total_block_cached_tokens,
-                        "prefix_cache_hit_rate": round(total_cached_prefix_tokens / max(total_prompt_tokens, 1), 4),
-                        "block_aligned_cache_hit_rate": round(total_block_cached_tokens / max(total_prompt_tokens, 1), 4),
-                        "late_turn_cache_hit_rate": round(late_block_cached_tokens / max(late_prompt_tokens, 1), 4),
-                        "late_turn_avg_uncached_tokens": round(late_uncached_tokens / max(late_turn_count, 1), 1),
-                        "invalidation_events_per_task": round(invalidation_events / max(len(tasks), 1), 2),
-                        "context_overflow_rate": round(context_overflows / max(total_turns, 1), 4),
-                        "anthropic_equiv_cost_per_task_usd": round(total_anth_usd / max(len(tasks), 1), 5),
-                        "openai_equiv_cost_per_task_usd": round(total_oai_usd / max(len(tasks), 1), 5),
-                        "mean_ttft_ms": round(statistics.mean(turn_ttft_ms), 2) if turn_ttft_ms else None,
-                        "p95_ttft_ms": round(_percentile(turn_ttft_ms, 0.95), 2) if turn_ttft_ms else None,
-                        "mean_latency_ms": round(statistics.mean(turn_latencies_ms), 2) if turn_latencies_ms else None,
-                        "p95_latency_ms": round(_percentile(turn_latencies_ms, 0.95), 2) if turn_latencies_ms else None,
-                    }
-                )
+                cell_summary = {
+                    "model": cfg.model_id,
+                    "model_alias": cfg.alias,
+                    "model_family": cfg.family,
+                    "display_name": cfg.display_name,
+                    "supports_system_role": supports_system_role,
+                    "max_model_len": effective_max_len,
+                    "mode": mode,
+                    "dataset_source": dataset_source,
+                    "catalog_size": catalog_size,
+                    "real_tool_count": real_tool_count,
+                    "real_tool_pct": round(real_tool_count / max(catalog_size, 1), 4),
+                    "strategy": strategy,
+                    "num_tasks": len(tasks),
+                    "avg_turns_per_task": round(avg_turns, 2),
+                    "tool_output_tokens": tool_output_tokens,
+                    "retrieve_top_k": retrieve_top_k,
+                    "retriever": retriever_mode,
+                    "block_size": block_size,
+                    "retriever_recall_at_k": round(retriever_hits / max(total_turns, 1), 4),
+                    "tool_match_acc": round(tool_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
+                    "strict_tool_acc": round(strict_tool_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
+                    "arg_match_acc": round(arg_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
+                    "turn_acc": round(turn_exact_matches / max(total_turns, 1), 4) if mode != "tokenizer" else None,
+                    "turn_acc_ci95": [round(acc_ci_lo, 4), round(acc_ci_hi, 4)] if acc_ci_lo is not None else None,
+                    "fresh_turn_acc": round(fresh_matches / max(fresh_turns, 1), 4) if (mode != "tokenizer" and fresh_turns) else None,
+                    "reused_turn_acc": round(reused_matches / max(reused_turns, 1), 4) if (mode != "tokenizer" and reused_turns) else None,
+                    "long_range_recall_acc": round(long_range_matches / max(long_range_turns, 1), 4) if (mode != "tokenizer" and long_range_turns) else None,
+                    "task_acc": round(task_exact_matches / max(len(tasks), 1), 4) if mode != "tokenizer" else None,
+                    "avg_prompt_tokens": round(total_prompt_tokens / max(total_turns, 1), 1),
+                    "avg_uncached_prefill_tokens": round(total_uncached_prefill_tokens / max(total_turns, 1), 1),
+                    "uncached_prefill_ci95": [round(unc_ci_lo, 1), round(unc_ci_hi, 1)],
+                    "total_uncached_prefill_tokens": total_uncached_prefill_tokens,
+                    "total_block_cached_tokens": total_block_cached_tokens,
+                    "prefix_cache_hit_rate": round(total_cached_prefix_tokens / max(total_prompt_tokens, 1), 4),
+                    "block_aligned_cache_hit_rate": round(total_block_cached_tokens / max(total_prompt_tokens, 1), 4),
+                    "late_turn_cache_hit_rate": round(late_block_cached_tokens / max(late_prompt_tokens, 1), 4),
+                    "late_turn_avg_uncached_tokens": round(late_uncached_tokens / max(late_turn_count, 1), 1),
+                    "invalidation_events_per_task": round(invalidation_events / max(len(tasks), 1), 2),
+                    "context_overflow_rate": round(context_overflows / max(total_turns, 1), 4),
+                    "anthropic_equiv_cost_per_task_usd": round(total_anth_usd / max(len(tasks), 1), 5),
+                    "openai_equiv_cost_per_task_usd": round(total_oai_usd / max(len(tasks), 1), 5),
+                    "mean_ttft_ms": round(statistics.mean(turn_ttft_ms), 2) if turn_ttft_ms else None,
+                    "p95_ttft_ms": round(_percentile(turn_ttft_ms, 0.95), 2) if turn_ttft_ms else None,
+                    "mean_latency_ms": round(statistics.mean(turn_latencies_ms), 2) if turn_latencies_ms else None,
+                    "p95_latency_ms": round(_percentile(turn_latencies_ms, 0.95), 2) if turn_latencies_ms else None,
+                }
+                summary_rows.append(cell_summary)
 
+                cell_per_turn: list[dict[str, Any]] = []
                 for turn_idx in sorted(by_turn_idx.keys()):
                     b = by_turn_idx[turn_idx]
                     sum_prompt = sum(b["prompt_tokens"])
-                    per_turn_rows.append(
+                    cell_per_turn.append(
                         {
                             "model": cfg.model_id,
                             "model_alias": cfg.alias,
@@ -471,6 +490,20 @@ def _evaluate_single_model(
                             "mean_latency_ms": round(statistics.mean(b["latency_ms"]), 2) if b["latency_ms"] else None,
                         }
                     )
+                per_turn_rows.extend(cell_per_turn)
+
+                cell_sec = time.perf_counter() - cell_t0
+                print(
+                    f"[DONE] {cfg.display_name} | N={catalog_size} | {strategy:16s} | "
+                    f"unc={cell_summary['avg_uncached_prefill_tokens']:.0f} | "
+                    f"hit={cell_summary['late_turn_cache_hit_rate']*100:.1f}% | "
+                    f"acc={_fmt_opt(cell_summary['turn_acc'], '.3f')} | "
+                    f"ttft={_fmt_opt(cell_summary['mean_ttft_ms'], '.1f')}ms | "
+                    f"elapsed={cell_sec:.1f}s",
+                    flush=True,
+                )
+                if on_cell_done is not None:
+                    on_cell_done(cell_summary, cell_per_turn)
     finally:
         if llm is not None:
             del llm
@@ -508,18 +541,37 @@ def run_benchmark(
     max_model_len: int | None = None,
     gpu_memory_utilization: float = 0.90,
     seed: int = 42,
+    resume: bool = False,
     output_path: Path = Path("results/eval_results.json"),
     per_turn_output_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     effective_mode: EvalMode = mode if mode is not None else ("mock" if mock else "vllm")
     model_list = models if models else ([model_name] if model_name else ["Qwen/Qwen2.5-7B-Instruct"])
+    pt_path = per_turn_output_path or output_path.with_name(f"{output_path.stem}_per_turn.json")
 
     all_summary: list[dict[str, Any]] = []
     all_per_turn: list[dict[str, Any]] = []
+    completed_keys: set[tuple[str, int, str]] = set()
+
+    if resume and output_path.is_file():
+        all_summary = json.loads(output_path.read_text(encoding="utf-8"))
+        for r in all_summary:
+            completed_keys.add((r["model_alias"], int(r["catalog_size"]), r["strategy"]))
+        if pt_path.is_file():
+            all_per_turn = json.loads(pt_path.read_text(encoding="utf-8"))
+        print(f"[RESUME] Loaded {len(completed_keys)} completed cells from {output_path}", flush=True)
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _checkpoint(cell_summary: dict[str, Any], cell_per_turn: list[dict[str, Any]]) -> None:
+        all_summary.append(cell_summary)
+        all_per_turn.extend(cell_per_turn)
+        output_path.write_text(json.dumps(all_summary, indent=2), encoding="utf-8")
+        pt_path.write_text(json.dumps(all_per_turn, indent=2), encoding="utf-8")
 
     for m in model_list:
         cfg = resolve_model_config(m)
-        s_rows, pt_rows = _evaluate_single_model(
+        _evaluate_single_model(
             cfg=cfg,
             catalog_sizes=catalog_sizes,
             strategies=strategies,
@@ -538,14 +590,11 @@ def run_benchmark(
             max_model_len_override=max_model_len,
             gpu_memory_utilization=gpu_memory_utilization,
             seed=seed,
+            completed_keys=completed_keys,
+            on_cell_done=_checkpoint,
         )
-        all_summary.extend(s_rows)
-        all_per_turn.extend(pt_rows)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(all_summary, indent=2), encoding="utf-8")
-
-    pt_path = per_turn_output_path or output_path.with_name(f"{output_path.stem}_per_turn.json")
     pt_path.write_text(json.dumps(all_per_turn, indent=2), encoding="utf-8")
 
     _print_markdown_table(all_summary)
@@ -610,6 +659,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--mode", choices=["vllm", "tokenizer", "mock"], default=None)
     parser.add_argument("--mock", action="store_true")
+    parser.add_argument("--resume", action="store_true", help="Skip cells already saved in --output.")
     parser.add_argument("--output", type=Path, default=Path("results/iclr_eval.json"))
     parser.add_argument("--per-turn-output", type=Path, default=None)
     args = parser.parse_args()
@@ -635,6 +685,7 @@ def main() -> None:
         max_model_len=args.max_model_len,
         gpu_memory_utilization=args.gpu_memory_utilization,
         seed=args.seed,
+        resume=args.resume,
         output_path=args.output,
         per_turn_output_path=args.per_turn_output,
     )

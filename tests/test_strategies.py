@@ -316,3 +316,34 @@ def test_per_turn_replace_invalidates_more_than_prefix_stable_and_costs_more(tmp
     assert ps["uncached_prefill_ci95"][0] <= ps["avg_uncached_prefill_tokens"] <= ps["uncached_prefill_ci95"][1]
 
 
+def test_resume_skips_completed_cells(tmp_path: Path) -> None:
+    out_file = tmp_path / "ckpt.json"
+    rows1 = run_benchmark(
+        models=["qwen2.5-7b"],
+        catalog_sizes=[20],
+        strategies=["frontload", "prefix_stable"],
+        num_tasks=2,
+        turns_per_task=4,
+        tool_output_tokens=100,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        mock=True,
+        output_path=out_file,
+    )
+    assert len(rows1) == 2
+    rows2 = run_benchmark(
+        models=["qwen2.5-7b"],
+        catalog_sizes=[20],
+        strategies=["frontload", "system_mutate", "prefix_stable"],
+        num_tasks=2,
+        turns_per_task=4,
+        tool_output_tokens=100,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        mock=True,
+        resume=True,
+        output_path=out_file,
+    )
+    assert len(rows2) == 3
+    assert {r["strategy"] for r in rows2} == {"frontload", "system_mutate", "prefix_stable"}
+
+
+
