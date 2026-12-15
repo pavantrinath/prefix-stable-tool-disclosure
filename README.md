@@ -35,10 +35,20 @@ python3 src/eval_vllm.py \
   --output results/tokenizer_exact_main.json
 ```
 
-### 3. Full GPU vLLM Evaluation (Google Colab Pro A100 / L4)
+### 3. Full GPU vLLM Evaluation (Google Colab Pro A100 / L4 — Resumable)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pavantrinath/prefix-stable-tool-disclosure/blob/main/notebooks/colab_iclr_eval.ipynb)
 
-Open `notebooks/colab_iclr_eval.ipynb` in Google Colab with an **A100** or **L4** runtime and run all cells. Once `results/gpu_vllm_main.json` is generated:
+`src/eval_vllm.py` prints live progress and checkpoints to disk after every `(model, N, strategy)` cell; pass `--resume` to continue after a disconnect without losing completed work.
+
+### 4. Headless Cloud GPU Runner on Modal (Close Your Laptop!)
+Run all 3 model families (`Qwen2.5-7B`, `Llama-3.1-8B`, `Gemma-3-4B`) + ablations + concurrent vLLM serving **in parallel on A100-40GB GPUs** (~35–45 min total, detached from your laptop):
+```bash
+pip install modal
+modal run --detach scripts/run_modal_vllm.py
+modal volume get pstd-iclr-results / results/
+```
+
+Once `results/gpu_vllm_main.json` is generated:
 ```bash
 python3 scripts/generate_paper_assets.py \
   --main-results results/gpu_vllm_main.json \
