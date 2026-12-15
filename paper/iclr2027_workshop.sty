@@ -1,0 +1,84 @@
+% Clean ICLR 2027 Workshop style (faithful to official ICLR 5.5in x 9.0in single-column geometry)
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{iclr2027_workshop}[2026/12/15 ICLR 2027 Workshop Draft Style]
+
+\RequirePackage{times}
+\RequirePackage{fancyhdr}
+\RequirePackage{natbib}
+
+% Official ICLR single-column page geometry
+\setlength{\paperheight}{11in}
+\setlength{\paperwidth}{8.5in}
+\setlength{\topmargin}{-0.625in}
+\setlength{\headheight}{14pt}
+\setlength{\headsep}{0.25in}
+\setlength{\textheight}{9.0in}
+\setlength{\textwidth}{5.5in}
+\setlength{\oddsidemargin}{0.5in}
+\setlength{\evensidemargin}{0.5in}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3.2pt}
+
+% Allow dense float placement for 4-page workshop papers
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.82}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\scshape Under review as a workshop paper at ICLR 2027}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% Compact section spacing suitable for 4-page workshop papers
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{\z@}%
+  {-1.5ex \@plus -0.4ex \@minus -.2ex}%
+  {0.8ex \@plus .2ex}%
+  {\normalfont\large\scshape\bfseries}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}%
+  {-1.1ex \@plus -0.3ex \@minus -.2ex}%
+  {0.5ex \@plus .1ex}%
+  {\normalfont\normalsize\bfseries}}
+\renewcommand{\subsubsection}{\@startsection{subsubsection}{3}{\z@}%
+  {-0.8ex \@plus -0.2ex \@minus -.1ex}%
+  {0.3ex \@plus .1ex}%
+  {\normalfont\small\bfseries}}
+
+\renewcommand{\maketitle}{%
+  \par
+  \begingroup
+    \renewcommand{\thefootnote}{\fnsymbol{footnote}}%
+    \thispagestyle{fancy}%
+    \vspace*{-0.2in}%
+    \hrule height 2.5pt
+    \vskip 0.1in
+    {\LARGE\scshape\bfseries \@title \par}
+    \vskip 0.08in
+    \hrule height 0.8pt
+    \vskip 0.1in
+    {\normalsize\bfseries \@author \par}
+    \vskip 0.08in
+  \endgroup
+  \setcounter{footnote}{0}%
+}
+\AtBeginDocument{%
+  \setlength{\abovedisplayskip}{5pt plus 2pt minus 2pt}%
+  \setlength{\belowdisplayskip}{5pt plus 2pt minus 2pt}%
+}
+\makeatother
+
+% Compact abstract
+\renewenvironment{abstract}{%
+  \centerline{\large\scshape\bfseries Abstract}%
+  \vspace{0.3ex}%
+  \begin{quote}\small
+}{%
+  \end{quote}\vspace{0.4ex}
+}
+
+\endinput

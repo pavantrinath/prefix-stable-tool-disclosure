@@ -3,3 +3,10 @@ __pycache__/
 .pytest_cache/
 results/
 .venv/
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.toc
+
