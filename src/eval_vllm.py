@@ -162,6 +162,7 @@ def _evaluate_single_model(
     block_size: int,
     max_model_len_override: int | None,
     gpu_memory_utilization: float,
+    enable_prefix_caching: bool = True,
     seed: int,
     completed_keys: set[tuple[str, int, str]] | None = None,
     on_cell_done: Any = None,
@@ -188,7 +189,7 @@ def _evaluate_single_model(
 
         llm = LLM(
             model=cfg.model_id,
-            enable_prefix_caching=True,
+            enable_prefix_caching=enable_prefix_caching,
             max_model_len=effective_max_len,
             gpu_memory_utilization=gpu_memory_utilization,
             trust_remote_code=True,
@@ -421,6 +422,7 @@ def _evaluate_single_model(
                     "display_name": cfg.display_name,
                     "supports_system_role": supports_system_role,
                     "max_model_len": effective_max_len,
+                    "enable_prefix_caching": enable_prefix_caching,
                     "mode": mode,
                     "dataset_source": dataset_source,
                     "catalog_size": catalog_size,
@@ -540,6 +542,7 @@ def run_benchmark(
     block_size: int = 16,
     max_model_len: int | None = None,
     gpu_memory_utilization: float = 0.90,
+    enable_prefix_caching: bool = True,
     seed: int = 42,
     resume: bool = False,
     output_path: Path = Path("results/eval_results.json"),
@@ -589,6 +592,7 @@ def run_benchmark(
             block_size=block_size,
             max_model_len_override=max_model_len,
             gpu_memory_utilization=gpu_memory_utilization,
+            enable_prefix_caching=enable_prefix_caching,
             seed=seed,
             completed_keys=completed_keys,
             on_cell_done=_checkpoint,
@@ -656,6 +660,11 @@ def main() -> None:
     parser.add_argument("--block-size", type=int, default=16)
     parser.add_argument("--max-model-len", type=int, default=None)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    parser.add_argument(
+        "--disable-prefix-caching",
+        action="store_true",
+        help="Causal control: disable vLLM automatic prefix caching (enable_prefix_caching=False).",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--mode", choices=["vllm", "tokenizer", "mock"], default=None)
     parser.add_argument("--mock", action="store_true")
@@ -684,6 +693,7 @@ def main() -> None:
         block_size=args.block_size,
         max_model_len=args.max_model_len,
         gpu_memory_utilization=args.gpu_memory_utilization,
+        enable_prefix_caching=not args.disable_prefix_caching,
         seed=args.seed,
         resume=args.resume,
         output_path=args.output,
