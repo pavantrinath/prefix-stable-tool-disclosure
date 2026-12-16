@@ -398,4 +398,76 @@ def test_commercial_api_payloads_and_dry_run(tmp_path: Path) -> None:
     assert by_s["prefix_stable"]["billed_cost_usd_per_task"] < by_s["frontload"]["billed_cost_usd_per_task"]
 
 
+def test_per_task_persistence_resume_and_paired_bootstrap(tmp_path: Path) -> None:
+    import subprocess
 
+    out_file = tmp_path / "paired_ckpt.json"
+    ptask_file = tmp_path / "paired_ckpt_per_task.json"
+
+    run_benchmark(
+        models=["qwen2.5-7b"],
+        catalog_sizes=[87],
+        strategies=["system_mutate", "prefix_stable"],
+        num_tasks=6,
+        min_turns=8,
+        max_turns=12,
+        tool_output_tokens=400,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        mock=True,
+        output_path=out_file,
+    )
+    assert ptask_file.is_file()
+    pt1 = json.loads(ptask_file.read_text(encoding="utf-8"))
+    assert len(pt1) == 2 * 6
+    required_keys = {
+        "model_alias",
+        "catalog_size",
+        "strategy",
+        "task_id",
+        "avg_uncached_prefill_tokens",
+        "anthropic_equiv_cost_usd",
+        "mean_latency_ms",
+        "tool_match_acc",
+        "turn_acc",
+        "long_range_turns",
+        "long_range_matches",
+    }
+    assert required_keys.issubset(pt1[0].keys())
+
+    # Resuming with an extra strategy preserves existing per-task records and appends new ones
+    run_benchmark(
+        models=["qwen2.5-7b"],
+        catalog_sizes=[87],
+        strategies=["frontload", "system_mutate", "prefix_stable"],
+        num_tasks=6,
+        min_turns=8,
+        max_turns=12,
+        tool_output_tokens=400,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        mock=True,
+        resume=True,
+        output_path=out_file,
+    )
+    pt2 = json.loads(ptask_file.read_text(encoding="utf-8"))
+    assert len(pt2) == 3 * 6
+
+    paired_out = tmp_path / "paired_summary.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "paired_bootstrap.py"),
+            str(ptask_file),
+            "--n-resamples",
+            "500",
+            "--output",
+            str(paired_out),
+        ],
+        check=True,
+    )
+    paired = json.loads(paired_out.read_text(encoding="utf-8"))
+    ps_vs_sm = next(p for p in paired if p["treatment"] == "prefix_stable" and p["baseline"] == "system_mutate")
+    assert ps_vs_sm["shared_tasks"] == 6
+    unc = ps_vs_sm["metrics"]["avg_uncached_prefill_tokens"]
+    assert unc["mean_diff"] < 0
+    assert unc["diff_ci95"][1] < 0
+    assert unc["p_value"] < 0.05
