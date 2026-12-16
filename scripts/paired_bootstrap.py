@@ -245,6 +245,67 @@ def _print_markdown(results: list[dict[str, Any]]) -> None:
             )
 
 
+def compute_did_interaction(
+    rows: list[dict[str, Any]],
+    treat: str = "prefix_stable",
+    base: str = "system_mutate",
+    metric: str = "mean_latency_ms",
+    n_resamples: int = 10_000,
+    seed: int = 42,
+) -> list[dict[str, Any]]:
+    """Compute matched Cache-ON vs Cache-OFF difference-in-differences interaction over shared task_ids."""
+    grouped: dict[tuple[str, int, str], dict[bool, dict[str, dict[str, dict[str, Any]]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(dict))
+    )
+    for r in rows:
+        key = (str(r["model_alias"]), int(r["catalog_size"]), str(r.get("retriever", "oracle")))
+        grouped[key][bool(r.get("enable_prefix_caching", True))][str(r["strategy"])][str(r["task_id"])] = r
+
+    out: list[dict[str, Any]] = []
+    for key, by_cache in sorted(grouped.items()):
+        if True not in by_cache or False not in by_cache:
+            continue
+        on_t = by_cache[True].get(treat, {})
+        on_b = by_cache[True].get(base, {})
+        off_t = by_cache[False].get(treat, {})
+        off_b = by_cache[False].get(base, {})
+        shared = sorted(set(on_t) & set(on_b) & set(off_t) & set(off_b))
+        if not shared:
+            continue
+        diff_on: list[float] = []
+        diff_off: list[float] = []
+        for tid in shared:
+            v_on_t = _extract_metric(on_t[tid], metric)
+            v_on_b = _extract_metric(on_b[tid], metric)
+            v_off_t = _extract_metric(off_t[tid], metric)
+            v_off_b = _extract_metric(off_b[tid], metric)
+            if None in (v_on_t, v_on_b, v_off_t, v_off_b):
+                continue
+            assert v_on_t is not None and v_on_b is not None and v_off_t is not None and v_off_b is not None
+            diff_on.append(v_on_t - v_on_b)
+            diff_off.append(v_off_t - v_off_b)
+        if not diff_on:
+            continue
+        did_stat = paired_bootstrap_ci(diff_on, diff_off, n_resamples=n_resamples, seed=seed)
+        out.append(
+            {
+                "model_alias": key[0],
+                "catalog_size": key[1],
+                "retriever": key[2],
+                "treatment": treat,
+                "baseline": base,
+                "metric": metric,
+                "n_matched_tasks": len(diff_on),
+                "mean_diff_cache_on": round(sum(diff_on) / len(diff_on), 4),
+                "mean_diff_cache_off": round(sum(diff_off) / len(diff_off), 4),
+                "did_interaction": did_stat["mean_diff"],
+                "did_ci95": did_stat["diff_ci95"],
+                "did_p_value": did_stat["p_value"],
+            }
+        )
+    return out
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compute paired bootstrap 95% CIs and permutation p-values from *_per_task.json files."
@@ -280,9 +341,21 @@ def main() -> None:
 
     summary = compute_paired_summary(all_rows, n_resamples=args.n_resamples, seed=args.seed)
     _print_markdown(summary)
+
+    did_results = compute_did_interaction(all_rows, n_resamples=args.n_resamples, seed=args.seed)
+    if did_results:
+        print("\n### Matched Cache-ON vs Cache-OFF Difference-in-Differences (DiD) Interaction")
+        for d in did_results:
+            print(
+                f"  {d['model_alias']} N={d['catalog_size']} ({d['treatment']} - {d['baseline']}, n={d['n_matched_tasks']}): "
+                f"Cache-ON diff={d['mean_diff_cache_on']:+.2f}ms, Cache-OFF diff={d['mean_diff_cache_off']:+.2f}ms, "
+                f"DiD={d['did_interaction']:+.2f}ms 95% CI [{d['did_ci95'][0]:+.2f}, {d['did_ci95'][1]:+.2f}], p={d['did_p_value']:.4f}"
+            )
+
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        payload = {"paired": summary, "did_interactions": did_results} if did_results else summary
+        args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(f"\nSaved paired bootstrap summary ({len(summary)} comparisons) to {args.output}")
 
 

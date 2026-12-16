@@ -471,3 +471,29 @@ def test_per_task_persistence_resume_and_paired_bootstrap(tmp_path: Path) -> Non
     assert unc["mean_diff"] < 0
     assert unc["diff_ci95"][1] < 0
     assert unc["p_value"] < 0.05
+
+
+def test_closed_loop_sandbox_and_did_interaction(tmp_path: Path) -> None:
+    from eval_closed_loop import run_closed_loop
+
+    out_cl = tmp_path / "closed_loop.json"
+    rows = run_closed_loop(
+        model_name="qwen2.5-7b",
+        catalog_size=87,
+        strategies=["system_mutate", "prefix_stable"],
+        num_tasks=4,
+        subgoals_per_task=4,
+        max_steps=8,
+        tool_output_tokens=200,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        mode="mock",
+        output_path=out_cl,
+    )
+    assert len(rows) == 2
+    assert (tmp_path / "closed_loop_per_task.json").is_file()
+    by_s = {r["strategy"]: r for r in rows}
+    assert by_s["prefix_stable"]["task_success_rate"] == 1.0
+    assert by_s["prefix_stable"]["invalidation_events_per_task"] == 0.0
+    assert by_s["prefix_stable"]["avg_uncached_prefill_tokens"] < by_s["system_mutate"]["avg_uncached_prefill_tokens"]
+    assert by_s["prefix_stable"]["anthropic_cost_per_success_usd"] < by_s["system_mutate"]["anthropic_cost_per_success_usd"]
+
