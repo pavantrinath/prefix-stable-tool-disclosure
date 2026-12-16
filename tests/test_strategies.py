@@ -346,4 +346,53 @@ def test_resume_skips_completed_cells(tmp_path: Path) -> None:
     assert {r["strategy"] for r in rows2} == {"frontload", "system_mutate", "prefix_stable"}
 
 
+def test_commercial_api_payloads_and_dry_run(tmp_path: Path) -> None:
+    from eval_commercial_api import (
+        build_anthropic_payload,
+        build_gemini_payload,
+        run_commercial_validation,
+    )
+
+    sample_msgs = [
+        {"role": "system", "content": "sys prompt"},
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+        {"role": "assistant", "content": "a2"},
+        {"role": "user", "content": "u3"},
+    ]
+    anth_p = build_anthropic_payload(sample_msgs, model="claude-haiku-5-5")
+    assert "temperature" not in anth_p  # Claude 5.x rejects explicit temperature
+    assert anth_p["system"][0]["cache_control"] == {"type": "ephemeral"}
+    # Sliding window breakpoints on previous user turn (-3) and current user turn (-1)
+    assert anth_p["messages"][-3]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert anth_p["messages"][-1]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in anth_p["messages"][0]["content"][0]
+
+    gem_p = build_gemini_payload(sample_msgs)
+    assert gem_p["systemInstruction"]["parts"][0]["text"] == "sys prompt"
+    assert [c["role"] for c in gem_p["contents"]] == ["user", "model", "user", "model", "user"]
+
+    out_file = tmp_path / "commercial_dry.json"
+    rows, per_turn = run_commercial_validation(
+        provider="anthropic",
+        model="claude-haiku-5-5",
+        catalog_size=87,
+        strategies=["frontload", "per_turn_replace", "system_mutate", "prefix_stable"],
+        num_tasks=3,
+        min_turns=8,
+        max_turns=10,
+        tool_output_tokens=400,
+        jsonl_path=str(REAL_TASKS_JSONL),
+        dry_run=True,
+        output_path=str(out_file),
+    )
+    assert len(rows) == 4
+    assert len(per_turn) > 0
+    by_s = {r["strategy"]: r for r in rows}
+    assert by_s["prefix_stable"]["invalidation_events_per_task"] == 0.0
+    assert by_s["prefix_stable"]["avg_uncached_input_tokens"] < by_s["system_mutate"]["avg_uncached_input_tokens"]
+    assert by_s["prefix_stable"]["billed_cost_usd_per_task"] < by_s["frontload"]["billed_cost_usd_per_task"]
+
+
 
