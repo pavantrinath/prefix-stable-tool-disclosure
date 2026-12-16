@@ -369,9 +369,12 @@ def test_commercial_api_payloads_and_dry_run(tmp_path: Path) -> None:
     assert anth_p["messages"][-1]["content"][0]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in anth_p["messages"][0]["content"][0]
 
-    gem_p = build_gemini_payload(sample_msgs)
+    gem_p = build_gemini_payload(sample_msgs, model="gemini-4-neon", thinking_level="LOW")
     assert gem_p["systemInstruction"]["parts"][0]["text"] == "sys prompt"
     assert [c["role"] for c in gem_p["contents"]] == ["user", "model", "user", "model", "user"]
+    assert gem_p["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    assert "temperature" not in gem_p["generationConfig"]
+    assert gem_p["generationConfig"]["maxOutputTokens"] >= 2048
 
     out_file = tmp_path / "commercial_dry.json"
     rows, per_turn = run_commercial_validation(

@@ -59,7 +59,26 @@ MODEL_PRICING_PER_M: dict[str, dict[str, float]] = {
         "cache_read_in": 0.30,
         "out": 15.00,
     },
-    # Google Gemini family (implicit caching has no write surcharge)
+    # Google Gemini 4 family (implicit caching only, 95% read discount, $0 write/storage surcharge)
+    "gemini-4-neon": {
+        "base_in": 3.00,
+        "cache_write_in": 3.00,
+        "cache_read_in": 0.15,     # 95% discount
+        "out": 15.00,              # includes thoughtsTokenCount
+    },
+    "gemini-4-hydrogen": {
+        "base_in": 1.50,
+        "cache_write_in": 1.50,
+        "cache_read_in": 0.075,    # 95% discount
+        "out": 7.50,
+    },
+    "gemini-4-carbon": {
+        "base_in": 4.00,
+        "cache_write_in": 4.00,
+        "cache_read_in": 0.20,     # 95% discount
+        "out": 20.00,
+    },
+    # Google Gemini 3.x / 2.5 family
     "gemini-3.8-flash": {
         "base_in": 0.75,
         "cache_write_in": 0.75,
@@ -95,7 +114,7 @@ def _get_pricing(model: str) -> dict[str, float]:
             return rates
     # Conservative fallback
     if "gemini" in model.lower():
-        return MODEL_PRICING_PER_M["gemini-3.8-flash"]
+        return MODEL_PRICING_PER_M["gemini-4-neon"]
     return MODEL_PRICING_PER_M["claude-sonnet-5-5"]
 
 
@@ -146,7 +165,9 @@ def build_anthropic_payload(
 
 def build_gemini_payload(
     messages: list[dict[str, str]],
+    model: str = "gemini-4-neon",
     max_tokens: int = 256,
+    thinking_level: str | None = "LOW",
 ) -> dict[str, Any]:
     """Convert ConversationBuilder messages to Gemini generateContent REST payload (implicit caching enabled)."""
     system_text = ""
@@ -158,13 +179,23 @@ def build_gemini_payload(
             role = "model" if m["role"] == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": m["content"]}]})
 
+    is_gemini4 = model.startswith("gemini-4")
+    # Gemini 4 counts internal thinking tokens toward maxOutputTokens, so ensure enough headroom for JSON output.
+    effective_max_tokens = max(max_tokens, 2048) if is_gemini4 else max_tokens
+    gen_cfg: dict[str, Any] = {
+        "maxOutputTokens": effective_max_tokens,
+    }
+    if is_gemini4:
+        # Gemini 4 ignores temperature/topP and accepts thinkingLevel in {LOW, MEDIUM, HIGH, XHIGH} (MINIMAL -> 400).
+        if thinking_level:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_level.upper()}
+    else:
+        gen_cfg["temperature"] = 0.0
+
     payload: dict[str, Any] = {
         "systemInstruction": {"parts": [{"text": system_text}]},
         "contents": contents,
-        "generationConfig": {
-            "maxOutputTokens": max_tokens,
-            "temperature": 0.0,
-        },
+        "generationConfig": gen_cfg,
     }
     return payload
 
@@ -270,12 +301,18 @@ def call_gemini_stream(
     model: str,
     api_key: str,
     max_tokens: int = 256,
+    thinking_level: str | None = "LOW",
     timeout_s: float = 120.0,
     max_retries: int = 4,
 ) -> dict[str, Any]:
     """Stream a single turn to Gemini generateContent SSE API and return text, TTFT, and implicit cache telemetry."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
-    payload = build_gemini_payload(messages, max_tokens=max_tokens)
+    payload = build_gemini_payload(
+        messages,
+        model=model,
+        max_tokens=max_tokens,
+        thinking_level=thinking_level,
+    )
     body = json.dumps(payload).encode("utf-8")
     headers = {
         "x-goog-api-key": api_key,
@@ -291,6 +328,7 @@ def call_gemini_stream(
         prompt_tokens = 0
         cached_tokens = 0
         output_tokens = 0
+        thought_tokens = 0
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 for raw_line in resp:
@@ -304,19 +342,19 @@ def call_gemini_stream(
                     for cand in evt.get("candidates", []):
                         parts = cand.get("content", {}).get("parts", [])
                         for part in parts:
-                            # Skip thought parts when timing first answer token if marked
-                            if part.get("thought"):
-                                continue
+                            # Record TTFT on first streamed token (thought or text) to measure pure prefill TTFT cleanly
                             text_piece = part.get("text", "")
                             if text_piece:
                                 if ttft_ms is None:
                                     ttft_ms = (time.perf_counter() - t0) * 1000.0
-                                chunks.append(text_piece)
+                                if not part.get("thought"):
+                                    chunks.append(text_piece)
                     um = evt.get("usageMetadata")
                     if um:
                         prompt_tokens = int(um.get("promptTokenCount", prompt_tokens) or 0)
                         cached_tokens = int(um.get("cachedContentTokenCount", cached_tokens) or 0)
                         output_tokens = int(um.get("candidatesTokenCount", output_tokens) or 0)
+                        thought_tokens = int(um.get("thoughtsTokenCount", thought_tokens) or 0)
 
             total_ms = (time.perf_counter() - t0) * 1000.0
             uncached_tokens = max(0, prompt_tokens - cached_tokens)
@@ -329,7 +367,7 @@ def call_gemini_stream(
                 "cache_write_tokens": 0,
                 "uncached_base_tokens": uncached_tokens,
                 "uncached_total_tokens": uncached_tokens,
-                "output_tokens": output_tokens,
+                "output_tokens": output_tokens + thought_tokens,
             }
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")[:500]
@@ -403,6 +441,7 @@ def run_commercial_validation(
     retriever_mode: RetrieverMode = "oracle",
     jsonl_path: str | None = "data/mcptoolbenchpp_tasks.jsonl",
     max_tokens: int = 256,
+    thinking_level: str | None = "LOW",
     seed: int = 42,
     dry_run: bool = False,
     output_path: str | None = None,
@@ -517,7 +556,13 @@ def run_commercial_validation(
                 elif provider == "anthropic":
                     res = call_anthropic_stream(messages, model=model, api_key=api_key, max_tokens=max_tokens)
                 else:
-                    res = call_gemini_stream(messages, model=model, api_key=api_key, max_tokens=max_tokens)
+                    res = call_gemini_stream(
+                        messages,
+                        model=model,
+                        api_key=api_key,
+                        max_tokens=max_tokens,
+                        thinking_level=thinking_level,
+                    )
 
                 prompt_tok = int(res["prompt_tokens"])
                 cache_read = int(res["cache_read_tokens"])
@@ -754,7 +799,14 @@ def main() -> None:
         "--model",
         type=str,
         default=None,
-        help="Model ID (defaults: claude-haiku-5-5 for anthropic, gemini-3.8-flash for gemini).",
+        help="Model ID (defaults: claude-haiku-5-5 for anthropic, gemini-4-neon for gemini).",
+    )
+    parser.add_argument(
+        "--thinking-level",
+        type=str,
+        default="LOW",
+        choices=["LOW", "MEDIUM", "HIGH", "XHIGH"],
+        help="Gemini 4 thinking level (default: LOW for fast, economical JSON tool calls).",
     )
     parser.add_argument("--catalog-size", type=int, default=87)
     parser.add_argument(
@@ -778,7 +830,7 @@ def main() -> None:
     parser.add_argument("--output", type=str, required=True)
     args = parser.parse_args()
 
-    model = args.model or ("claude-haiku-5-5" if args.provider == "anthropic" else "gemini-3.8-flash")
+    model = args.model or ("claude-haiku-5-5" if args.provider == "anthropic" else "gemini-4-neon")
     rows, _ = run_commercial_validation(
         provider=args.provider,
         model=model,
@@ -792,6 +844,7 @@ def main() -> None:
         retriever_mode=args.retriever,
         jsonl_path=args.jsonl_path,
         max_tokens=args.max_tokens,
+        thinking_level=args.thinking_level,
         seed=args.seed,
         dry_run=args.dry_run,
         output_path=args.output,
