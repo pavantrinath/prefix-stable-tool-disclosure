@@ -287,15 +287,15 @@ def _write_main_table(summary_rows: list[dict[str, Any]], out_path: Path) -> Non
         r"\centering",
         r"\footnotesize",
         r"\renewcommand{\arraystretch}{0.84}",
-        r"\setlength{\tabcolsep}{3.2pt}",
-        rf"\caption{{Four-strategy comparison across four open model families on real \textsc{{MCPToolBench++}} ($N={target_n}$, {n_tasks} trajectories, 8--12 turns, $T_{{\mathrm{{out}}}}=400$, $B=16$). "
-        r"Cost is Anthropic-tier prompt-cache pricing (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). \pending{} marks GPU TTFT/accuracy populated by the vLLM runner.}",
+        r"\setlength{\tabcolsep}{2.8pt}",
+        rf"\caption{{Four-strategy comparison across four open model families on real \textsc{{MCPToolBench++}} ($N={target_n}$, {n_tasks} trajectories, 8--12 turns, $T_{{\mathrm{{out}}}}=400$, $B=16$, $\text{{max\_model\_len}}=32{{,}}768$). "
+        r"Left: exact tokenizer KV metrics \& modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: executed A100-40GB vLLM GPU mean latency (ms) and Tool / Exact-Turn accuracy (\pending{} = pending GPU run).}",
         r"\label{tab:main-results}",
         r"\resizebox{\textwidth}{!}{%",
-        r"\begin{tabular}{@{}l l r r r r r r r r@{}}",
+        r"\begin{tabular}{@{}l l r r r r r r | r r@{}}",
         r"\toprule",
-        r"Model & Strategy & Prompt & Uncached & Late Hit & Inv. & API \$ & Ovfl & TTFT & Acc \\",
-        r" & & (tok) & Prefill & ($t\ge 2$) & /Task & /Task & (\%) & (ms) & (\%) \\",
+        r"Model & Strategy & Prompt & Uncached & Late Hit & Inv. & API \$ & Ovfl & GPU Lat & Tool / Turn \\",
+        r" & & (tok) & Prefill & ($t\ge 2$) & /Task & /Task & (\%) & (ms) & Acc (\%) \\",
         r"\midrule",
     ]
 
@@ -317,16 +317,35 @@ def _write_main_table(summary_rows: list[dict[str, Any]], out_path: Path) -> Non
             unc_str = _fmt_int(row["avg_uncached_prefill_tokens"])
             hit_str = _fmt_pct(row["late_turn_cache_hit_rate"])
             cost_str = _fmt_usd(row.get("anthropic_equiv_cost_per_task_usd"))
+            is_ovf = row.get("context_overflow_rate", 0.0) >= 0.999
+            lat_val = row.get("mean_latency_ms") if row.get("mean_latency_ms") is not None else row.get("mean_ttft_ms")
+            if is_ovf:
+                lat_str = r"\textit{N/A (ovf)}"
+                acc_str = r"\textit{N/A (ovf)}"
+            else:
+                lat_str = _fmt_ms(lat_val)
+                t_acc = row.get("tool_match_acc")
+                e_acc = row.get("turn_acc")
+                if t_acc is not None and e_acc is not None:
+                    acc_str = f"{t_acc*100:.1f} / {e_acc*100:.1f}"
+                elif e_acc is not None:
+                    acc_str = _fmt_pct(e_acc)
+                else:
+                    acc_str = r"\pending{}"
             if strat == "prefix_stable":
                 unc_str = rf"\textbf{{{unc_str}}}"
                 hit_str = rf"\textbf{{{hit_str}}}"
                 cost_str = rf"\textbf{{{cost_str}}}"
+                if lat_val is not None and not is_ovf:
+                    lat_str = rf"\textbf{{{lat_str}}}"
+                if row.get("turn_acc") is not None and not is_ovf:
+                    acc_str = rf"\textbf{{{acc_str}}}"
             lines.append(
                 f"{m_cell} & {strat_label[strat]} & "
                 f"{_fmt_int(row['avg_prompt_tokens'])} & {unc_str} & {hit_str} & "
                 f"{row['invalidation_events_per_task']:.1f} & {cost_str} & "
                 f"{row['context_overflow_rate']*100:.0f}\\% & "
-                f"{_fmt_ms(row['mean_ttft_ms'])} & {_fmt_pct(row['turn_acc'])} \\\\"
+                f"{lat_str} & {acc_str} \\\\"
             )
         if m_idx < len(selected_aliases) - 1:
             lines.append(r"\midrule")
@@ -449,6 +468,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate paper PDF figures and LaTeX tables from eval results.")
     parser.add_argument("--main-results", type=Path, default=Path("results/tokenizer_exact_main.json"))
     parser.add_argument("--per-turn-results", type=Path, default=Path("results/tokenizer_exact_main_per_turn.json"))
+    parser.add_argument("--gpu-overlay", type=Path, nargs="*", default=[], help="Executed vLLM GPU JSON(s) to overlay.")
     parser.add_argument("--ablation-glob", default="results/tokenizer_ablation_toolout_*.json")
     parser.add_argument("--paper-dir", type=Path, default=Path("paper"))
     args = parser.parse_args()
@@ -457,6 +477,18 @@ def main() -> None:
 
     summary_rows = json.loads(args.main_results.read_text(encoding="utf-8"))
     per_turn_rows = json.loads(args.per_turn_results.read_text(encoding="utf-8"))
+
+    if args.gpu_overlay:
+        gpu_by_key: dict[tuple[str, int, str], dict[str, Any]] = {}
+        for gpath in args.gpu_overlay:
+            if gpath.is_file():
+                for gr in json.loads(gpath.read_text(encoding="utf-8")):
+                    gpu_by_key[(gr["model_alias"], int(gr["catalog_size"]), gr["strategy"])] = gr
+        merged: list[dict[str, Any]] = []
+        for row in summary_rows:
+            k = (row["model_alias"], int(row["catalog_size"]), row["strategy"])
+            merged.append(gpu_by_key.get(k, row))
+        summary_rows = merged
 
     ablation_rows: list[dict[str, Any]] = []
     for f in sorted(glob.glob(args.ablation_glob)):

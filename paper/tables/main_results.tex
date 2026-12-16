@@ -2,34 +2,34 @@
 \centering
 \footnotesize
 \renewcommand{\arraystretch}{0.84}
-\setlength{\tabcolsep}{3.2pt}
-\caption{Four-strategy comparison across four open model families on real \textsc{MCPToolBench++} ($N=87$, 100 trajectories, 8--12 turns, $T_{\mathrm{out}}=400$, $B=16$). Cost is Anthropic-tier prompt-cache pricing (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). \pending{} marks GPU TTFT/accuracy populated by the vLLM runner.}
+\setlength{\tabcolsep}{2.8pt}
+\caption{Four-strategy comparison across four open model families on real \textsc{MCPToolBench++} ($N=87$, 100 trajectories, 8--12 turns, $T_{\mathrm{out}}=400$, $B=16$, $\text{max\_model\_len}=32{,}768$). Left: exact tokenizer KV metrics \& modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: executed A100-40GB vLLM GPU mean latency (ms) and Tool / Exact-Turn accuracy (\pending{} = pending GPU run).}
 \label{tab:main-results}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}l l r r r r r r r r@{}}
+\begin{tabular}{@{}l l r r r r r r | r r@{}}
 \toprule
-Model & Strategy & Prompt & Uncached & Late Hit & Inv. & API \$ & Ovfl & TTFT & Acc \\
- & & (tok) & Prefill & ($t\ge 2$) & /Task & /Task & (\%) & (ms) & (\%) \\
+Model & Strategy & Prompt & Uncached & Late Hit & Inv. & API \$ & Ovfl & GPU Lat & Tool / Turn \\
+ & & (tok) & Prefill & ($t\ge 2$) & /Task & /Task & (\%) & (ms) & Acc (\%) \\
 \midrule
-Qwen2.5-7B & \texttt{frontload} & 27,778 & 3,020 & 97.8\% & 0.0 & \$0.190 & 0\% & \pending & \pending \\
- & \texttt{turn\_replace} & 5,643 & 3,869 & 33.0\% & 8.9 & \$0.152 & 0\% & \pending & \pending \\
- & \texttt{sys\_mutate} & 8,300 & 3,378 & 61.3\% & 8.1 & \$0.143 & 0\% & \pending & \pending \\
- & \textbf{\texttt{pref\_stable}} & 8,376 & \textbf{1,334} & \textbf{86.8\%} & 0.0 & \textbf{\$0.072} & 0\% & \pending & \pending \\
+Qwen2.5-7B & \texttt{frontload} & 27,778 & 3,020 & 97.8\% & 0.0 & \$0.190 & 0\% & \pending & \pending{} \\
+ & \texttt{turn\_replace} & 5,643 & 3,869 & 33.0\% & 8.9 & \$0.152 & 0\% & \pending & \pending{} \\
+ & \texttt{sys\_mutate} & 8,300 & 3,378 & 61.3\% & 8.1 & \$0.143 & 0\% & \pending & \pending{} \\
+ & \textbf{\texttt{pref\_stable}} & 8,376 & \textbf{1,334} & \textbf{86.8\%} & 0.0 & \textbf{\$0.072} & 0\% & \pending & \pending{} \\
 \midrule
-Llama-3.1-8B & \texttt{frontload} & 24,558 & 2,674 & 97.8\% & 0.0 & \$0.168 & 0\% & \pending & \pending \\
- & \texttt{turn\_replace} & 5,419 & 3,522 & 36.9\% & 8.9 & \$0.140 & 0\% & \pending & \pending \\
- & \texttt{sys\_mutate} & 7,891 & 3,069 & 63.3\% & 8.1 & \$0.131 & 0\% & \pending & \pending \\
- & \textbf{\texttt{pref\_stable}} & 7,967 & \textbf{1,247} & \textbf{87.3\%} & 0.0 & \textbf{\$0.068} & 0\% & \pending & \pending \\
+Llama-3.1-8B & \texttt{frontload} & 24,558 & 2,674 & 97.8\% & 0.0 & \$0.168 & 0\% & \pending & \pending{} \\
+ & \texttt{turn\_replace} & 5,419 & 3,522 & 36.9\% & 8.9 & \$0.140 & 0\% & \pending & \pending{} \\
+ & \texttt{sys\_mutate} & 7,891 & 3,069 & 63.3\% & 8.1 & \$0.131 & 0\% & \pending & \pending{} \\
+ & \textbf{\texttt{pref\_stable}} & 7,967 & \textbf{1,247} & \textbf{87.3\%} & 0.0 & \textbf{\$0.068} & 0\% & \pending & \pending{} \\
 \midrule
-Gemma-2-9B & \texttt{frontload} & 30,670 & 3,325 & 97.8\% & 0.0 & \$0.209 & 100\% & \pending & \pending \\
- & \texttt{turn\_replace} & 5,972 & 4,136 & 32.2\% & 8.9 & \$0.163 & 19\% & \pending & \pending \\
- & \texttt{sys\_mutate} & 8,832 & 3,609 & 61.0\% & 8.1 & \$0.153 & 55\% & \pending & \pending \\
- & \textbf{\texttt{pref\_stable}} & 8,934 & \textbf{1,429} & \textbf{86.7\%} & 0.0 & \textbf{\$0.077} & 55\% & \pending & \pending \\
+Gemma-2-9B & \texttt{frontload} & 30,670 & 3,325 & 97.8\% & 0.0 & \$0.209 & 100\% & \textit{N/A (ovf)} & \textit{N/A (ovf)} \\
+ & \texttt{turn\_replace} & 5,972 & 4,136 & 32.2\% & 8.9 & \$0.163 & 19\% & \pending & \pending{} \\
+ & \texttt{sys\_mutate} & 8,832 & 3,609 & 61.0\% & 8.1 & \$0.153 & 55\% & \pending & \pending{} \\
+ & \textbf{\texttt{pref\_stable}} & 8,934 & \textbf{1,429} & \textbf{86.7\%} & 0.0 & \textbf{\$0.077} & 55\% & \pending & \pending{} \\
 \midrule
-Gemma-3-4B & \texttt{frontload} & 30,778 & 3,336 & 97.9\% & 0.0 & \$0.210 & 20\% & \pending & \pending \\
- & \texttt{turn\_replace} & 5,976 & 4,137 & 32.3\% & 8.9 & \$0.163 & 0\% & \pending & \pending \\
- & \texttt{sys\_mutate} & 8,844 & 3,608 & 61.1\% & 8.1 & \$0.153 & 0\% & \pending & \pending \\
- & \textbf{\texttt{pref\_stable}} & 8,945 & \textbf{1,430} & \textbf{86.7\%} & 0.0 & \textbf{\$0.077} & 0\% & \pending & \pending \\
+Gemma-3-4B & \texttt{frontload} & 30,778 & 3,336 & 97.9\% & 0.0 & \$0.210 & 20\% & \pending & \pending{} \\
+ & \texttt{turn\_replace} & 5,976 & 4,137 & 32.3\% & 8.9 & \$0.163 & 0\% & \pending & \pending{} \\
+ & \texttt{sys\_mutate} & 8,844 & 3,608 & 61.1\% & 8.1 & \$0.153 & 0\% & \pending & \pending{} \\
+ & \textbf{\texttt{pref\_stable}} & 8,945 & \textbf{1,430} & \textbf{86.7\%} & 0.0 & \textbf{\$0.077} & 0\% & \pending & \pending{} \\
 \bottomrule
 \end{tabular}%
 }
