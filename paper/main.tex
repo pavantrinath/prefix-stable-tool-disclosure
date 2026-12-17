@@ -75,8 +75,8 @@ Consider a $T$-turn trajectory over a catalog $\mathcal{C}$ ($N=|\mathcal{C}|$) 
 
 \begin{figure}[t!]
   \centering
-  \includegraphics[width=0.87\textwidth]{figures/fig2_phase_diagram.pdf}
-  \vspace{-0.17in}
+  \includegraphics[width=0.81\textwidth]{figures/fig2_phase_diagram.pdf}
+  \vspace{-0.18in}
   \caption{\textbf{Phase diagram of progressive tool disclosure.} \textbf{(a)} Analytical uncached-token crossover $T^*$ (Eq.~\ref{eq:crossover}) vs.\ empirical \texttt{sys\_mutate} token-volume crossovers on \textsc{Qwen2.5-7B} ($N=87$: diamonds; $N=20$: triangle; MAE = \textbf{0.29 turns}). Empty outputs ($T_{\text{out}}=0$) push $T^*$ to 27.1 turns; realistic $T_{\text{out}}=400\text{--}600$ drops $T^*$ to 8.3--9.7 turns. \textbf{(b)} Cross-session sharing ($T=10$): \texttt{frontload} wins on amortized uncached tokens at low $N$ and high $M$ via shared physical KV blocks \citep{agentkveviction2026}, up to the 32k context wall ($N\approx 95$), beyond which \texttt{pref\_stable} dominates.}
   \label{fig:phase-diagram}
 \end{figure}
@@ -84,15 +84,16 @@ Consider a $T$-turn trajectory over a catalog $\mathcal{C}$ ($N=|\mathcal{C}|$) 
 \section{Results and Analysis}
 \textbf{Controlled Placement Isolation \& Latency Inversion.} Table~\ref{tab:main-results} isolates schema placement at $N=87$ ($<$1\% prompt-length diff between \texttt{sys\_mutate} and \texttt{pref\_stable}, identical retrieval). Across all three GPU-executed families (\textsc{Qwen2.5-7B} / \textsc{Llama-3.1-8B} / \textsc{Gemma-3-4B}), \texttt{pref\_stable} cuts estimated uncached prefill by \textbf{60.5 / 59.5 / 60.6\%}, A100 turn latency by \textbf{21.6 / 20.2 / 18.8\%} (Turn~12: \textbf{40.5 / 36.7 / 28.5\%}), and modeled cost by \textbf{49.7 / 48.6 / 49.9\%}, while raising tool accuracy by \textbf{+1.7 / +1.5 / +1.4\,pp}. On Qwen and Llama (0\% overflow), \emph{both} mutating baselines confirm a \textbf{real GPU latency inversion} despite $>3\times$ shorter prompts (\texttt{turn\_replace}: +3.6/+3.3\%; \texttt{sys\_mutate}: +7.3/+7.0\% slower than \texttt{frontload}; Gemma \texttt{frontload} overflows 21.2\% of turns and is not directly comparable on latency). Under $\alpha=0.10$ pricing, mutating disclosure remains 16.5--24.6\% cheaper than \texttt{frontload}; monetary backfire requires $\alpha < \alpha^* = 0.046\text{--}0.054$ (\texttt{turn\_replace}) or $0.023\text{--}0.030$ (\texttt{sys\_mutate}), while \texttt{pref\_stable} beats \texttt{sys\_mutate} at every $\alpha \in [0, 0.50]$ (Qwen: -60.5/-54.8/-49.7/-22.4\%; Llama: -59.5/-53.7/-48.5/-21.4\% at $\alpha=0/0.05/0.10/0.50$).
 
-\textbf{Causal Control, Concurrency, BM25, \& $N=300$ Scaling.} Disabling vLLM prefix caching (\texttt{enable\_prefix\_caching=False}, Qwen $N=87$, 30 tasks) \textbf{eliminates both effects}: \texttt{frontload} jumps 4.6$\times$ to 3,029.9\,ms (no inversion; \texttt{turn\_replace} is fastest at 855.4\,ms), and \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} latency collapses from -21.6\% to \textbf{-0.7\%} (1,056.1 vs.\ 1,062.6\,ms, paired 95\% CI $[-1.6, +0.3]\%$, $p=0.19$). Under concurrent \texttt{vllm serve} ($N=87$, Qwen), \texttt{frontload} streaming TTFT drops from 436.4\,ms ($C=1$) to 174.1\,ms ($C=4$) via cross-session KV sharing (validating Fig.~\ref{fig:phase-diagram}b), while at $C=16$ \texttt{sys\_mutate}/\texttt{turn\_replace} hit 1,228.6/1,245.0\,ms (\textbf{2.0$\times$ slower} than \texttt{frontload}'s 610.5\,ms) and \texttt{pref\_stable} achieves \textbf{443.2\,ms} (-63.9\% vs.\ \texttt{sys\_mutate}) and \textbf{1.91$\times$ throughput} (5.61 vs.\ 2.94 turns/s). Under \textbf{pure BM25} (50 tasks), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} cuts latency \textbf{-21.6\%} (Qwen, +2.4\,pp tool acc) and \textbf{-19.5\%} (Llama). At $N=300$, \texttt{frontload} hits 100\% overflow across all 3 models, while \texttt{pref\_stable} cuts latency \textbf{22.4 / 24.4 / 15.0\%} (Turn~12: \textbf{42.3 / 45.1 / 28.5\%}) and improves tool accuracy \textbf{+2.1 / +1.8 / +0.8\,pp} on Qwen / Llama / Gemma. Eq.~\ref{eq:crossover} predicts token-volume crossovers within \textbf{0.29 turns MAE} (Fig.~\ref{fig:phase-diagram}a). On long-range recall ($\text{age}\ge 4$, $n=96$ at $N=87$), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} yields 68.8\% [58.9, 77.1] vs.\ 66.7\% [56.8, 75.3] on Qwen (+2.1\,pp), but 54.2\% [44.2, 63.8] vs.\ 57.3\% [47.3, 66.7] on Llama (-3.1\,pp, overlapping 95\% Wilson CIs).
+\textbf{Causal Control (Matched DiD), Concurrency, BM25, \& Closed-Loop Agent.} On the exact same $n=30$ tasks (Qwen $N=87$), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} cuts turn latency by \textbf{-153.2\,ms} with prefix caching ON (582.4 vs.\ 739.3\,ms) vs.\ \textbf{-7.2\,ms} with caching OFF (1,056.1 vs.\ 1,062.6\,ms, $p=0.19$; \texttt{frontload} jumps 4.6$\times$ to 3,029.9\,ms, eliminating the inversion), yielding a matched Difference-in-Differences interaction of $\Delta_{\text{DiD}}=\mathbf{-145.9\,\text{ms}}$ (95\% paired bootstrap CI $[-160.0, -132.1]$, $p=0.0001$). Under concurrent \texttt{vllm serve} ($N=87$, Qwen), \texttt{frontload} streaming TTFT drops from 436.4\,ms ($C=1$) to 174.1\,ms ($C=4$) via cross-session KV sharing (Fig.~\ref{fig:phase-diagram}b), while at $C=16$ \texttt{sys\_mutate}/\texttt{turn\_replace} hit 1,228.6/1,245.0\,ms (\textbf{2.0$\times$ slower} than \texttt{frontload}'s 610.5\,ms) and \texttt{pref\_stable} achieves \textbf{443.2\,ms} (-63.9\% vs.\ \texttt{sys\_mutate}) and \textbf{1.91$\times$ throughput} (5.61 vs.\ 2.94 turns/s). Under \textbf{pure BM25} (50 tasks), \texttt{pref\_stable} cuts latency \textbf{-21.6\%} (Qwen, +2.4\,pp tool acc) and \textbf{-19.5\%} (Llama). In a \textbf{closed-loop executable sandbox} (40 multi-step tasks, Qwen $N=87$, pure BM25, no teacher forcing, error recovery), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} achieves \textbf{67.5\% vs.\ 65.0\%} end-to-end task success (77.0\% vs.\ 74.5\% sub-goals), \textbf{-6.0\%} completed-task latency (4.81 vs.\ 5.11\,s), \textbf{0.0 vs.\ 2.6} invalidations/task, and \textbf{-23.6\%} cost per successful task (\$0.057 vs.\ \$0.075) at matched call counts (6.22 vs.\ 6.28). At $N=300$, \texttt{frontload} overflows 100\% across all 3 models, while \texttt{pref\_stable} cuts latency \textbf{22.4 / 24.4 / 15.0\%} (Turn~12: \textbf{42.3 / 45.1 / 28.5\%}) and improves tool accuracy \textbf{+2.1 / +1.8 / +0.8\,pp} on Qwen / Llama / Gemma. Eq.~\ref{eq:crossover} predicts token-volume crossovers within \textbf{0.29 turns MAE} (Fig.~\ref{fig:phase-diagram}a). On long-range recall ($\text{age}\ge 4$, $n=96$), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} yields 68.8\% [58.9, 77.1] vs.\ 66.7\% [56.8, 75.3] on Qwen (+2.1\,pp), but 54.2\% [44.2, 63.8] vs.\ 57.3\% [47.3, 66.7] on Llama (-3.1\,pp, overlapping 95\% Wilson CIs).
 
 \begin{table}[t!]
 \centering
 \scriptsize
-\renewcommand{\arraystretch}{0.88}
-\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{0.86}
+\setlength{\tabcolsep}{3.2pt}
 \caption{Comparison with concurrent cache-aware tool-disclosure and agent-caching work.}
 \label{tab:prior-work}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}l c c c c c@{}}
 \toprule
 Method / Study & Single Model & Zero Engine Mod & $T^*, \alpha^*, M$ Theory & Causal Cache-Off & Multi-Family A100 \\
@@ -103,14 +104,15 @@ Anthropic \texttt{defer\_loading} \citep{anthropic2025defer} & \checkmark & $\ti
 Residency Is Not Enough \citep{castro2026residency} & \checkmark & $\times$ (serving) & $\times$ & $\times$ & Traces \\
 \textbf{Ours (\texttt{pref\_stable} + Theory)} & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark (3 families) \\
 \bottomrule
-\end{tabular}
-\vspace{-0.08in}
+\end{tabular}%
+}
+\vspace{-0.10in}
 \end{table}
 
 \section{Related Work, Limitations, and Conclusion}
 \textbf{Related Work.} Tool agents \citep{yao2023react,qin2024toolllm,patil2024gorilla}, MCP benchmarks \citep{fan2025mcptoolbenchpp,mcpflow2026}, and lazy loaders \citep{fei2025mcpzero,sadani2026toolattention} curb schema bloat without analyzing KV invalidation. Table~\ref{tab:prior-work} contrasts recent cache-aware approaches \citep{ji2025manus,anthropic2025defer,li2026cacherouter,castro2026residency}; non-prefix attention reuse \citep{gim2024promptcache,thu2026cacheeng} and closed-API studies \citep{lumer2026dontbreak,puq2026tokens} are complementary.
 
-\textbf{Limitations \& Conclusion.} Main trajectories canonicalize assistant calls to isolate KV layout (matched Cache-ON DiD and closed-loop sandbox runs are in progress), and Llama's long-range recall warrants 32--64 turn evaluation. On tested A100 vLLM V1 serving, shorter prompts run slower past $T^*$, whereas \texttt{pref\_stable} eliminates schema invalidations, cuts turn latency 15--45\% (64\% TTFT at $C=16$) and modeled cost 42--50\%, and improves tool accuracy.
+\textbf{Limitations \& Conclusion.} Our GPU measurements are scoped to A100-40GB vLLM V1 (\texttt{max\_model\_len=32,768}), and Llama's long-range recall warrants 32--64 turn evaluation with adaptive refresh. On tested serving stacks, shorter prompts run slower past $T^*$, whereas \texttt{pref\_stable} eliminates schema invalidations, cuts turn latency 15--45\% (64\% TTFT at $C=16$) and modeled cost 42--50\% (-23.6\% cost/success closed-loop), and improves tool accuracy.
 
 \clearpage
 \small
