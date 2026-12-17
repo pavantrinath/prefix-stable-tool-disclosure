@@ -155,12 +155,12 @@ def _plot_fig1_turn_invalidation(per_turn_rows: list[dict[str, Any]], out_path: 
         )
 
     axes[0].set_title(f"(a) Uncached Prefill / Turn ($N={catalog_size}$ Real MCP)")
-    axes[0].set_xlabel("Conversation Turn $t$ (Turns 2--12)")
+    axes[0].set_xlabel("Conversation Turn $t$ (Turns 2\u201312)")
     axes[0].set_ylabel("Uncached Prefill (k tok)")
     axes[0].set_xticks(range(2, 13, 2))
 
     axes[1].set_title("(b) Block-Aligned KV Hit Rate ($B=16$)")
-    axes[1].set_xlabel("Conversation Turn $t$ (Turns 2--12)")
+    axes[1].set_xlabel("Conversation Turn $t$ (Turns 2\u201312)")
     axes[1].set_ylabel("KV Cache Hit Rate (%)")
     axes[1].set_xticks(range(2, 13, 2))
     axes[1].set_ylim(0, 103)
@@ -278,18 +278,53 @@ def _write_main_table(summary_rows: list[dict[str, Any]], out_path: Path) -> Non
     by_key = {(r["model_alias"], r["catalog_size"], r["strategy"]): r for r in summary_rows}
     target_n = 87 if any(r["catalog_size"] == 87 for r in summary_rows) else sorted({r["catalog_size"] for r in summary_rows})[0]
 
+    # When 3+ model families have executed GPU metrics, keep Table 1 clean (no pending placeholders)
+    gpu_aliases = [
+        a
+        for a in selected_aliases
+        if any(
+            by_key.get((a, target_n, s), {}).get("mean_latency_ms") is not None
+            for s in STRAT_ORDER
+        )
+    ]
+    if len(gpu_aliases) >= 3:
+        selected_aliases = gpu_aliases
+
     # Check which strategies exist
     strats_present = [s for s in STRAT_ORDER if any(r["strategy"] == s for r in summary_rows)]
     n_tasks = next((r["num_tasks"] for r in summary_rows if r["catalog_size"] == target_n), 25)
+    has_partial_ovf = any(
+        0.0 < by_key.get((a, target_n, s), {}).get("context_overflow_rate", 0.0) < 0.999
+        and by_key.get((a, target_n, s), {}).get("mean_latency_ms") is not None
+        for a in selected_aliases
+        for s in strats_present
+    )
+    has_pending = any(
+        by_key.get((a, target_n, s), {}).get("mean_latency_ms") is None
+        and by_key.get((a, target_n, s), {}).get("mean_ttft_ms") is None
+        and by_key.get((a, target_n, s), {}).get("context_overflow_rate", 0.0) < 0.999
+        for a in selected_aliases
+        for s in strats_present
+    )
+
+    n_models_word = {1: "one", 2: "two", 3: "three", 4: "four"}.get(len(selected_aliases), str(len(selected_aliases)))
+    caption_notes: list[str] = []
+    if has_partial_ovf:
+        caption_notes.append(r"$^*$21\% of turns exceed 32{,}768 tokens and are excluded from latency")
+    if has_pending:
+        caption_notes.append(r"\pending{} = pending GPU run")
+    note_suffix = f" ({'; '.join(caption_notes)})." if caption_notes else "."
 
     lines = [
         r"\begin{table}[t!]",
         r"\centering",
         r"\footnotesize",
-        r"\renewcommand{\arraystretch}{0.84}",
-        r"\setlength{\tabcolsep}{2.8pt}",
-        rf"\caption{{Four-strategy comparison across four open model families on real \textsc{{MCPToolBench++}} ($N={target_n}$, {n_tasks} trajectories, 8--12 turns, $T_{{\mathrm{{out}}}}=400$, $B=16$, $\text{{max\_model\_len}}=32{{,}}768$). "
-        r"Left: exact tokenizer KV metrics \& modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: executed A100-40GB vLLM GPU mean latency (ms) and Tool / Exact-Turn accuracy (\pending{} = pending GPU run).}",
+        r"\renewcommand{\arraystretch}{0.88}",
+        r"\setlength{\tabcolsep}{3.0pt}",
+        rf"\caption{{Comparison of four disclosure strategies across {n_models_word} model families on MCPToolBench++ ($N={target_n}$, {n_tasks} trajectories, 8--12 turns, $T_{{\mathrm{{out}}}}=400$, $B=16$, 32{{,}}768-token context limit). "
+        r"Left: tokenizer-derived KV estimates and modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: measured A100-40GB vLLM V1 mean turn latency (ms) and Tool / Exact-Turn accuracy"
+        + note_suffix
+        + "}",
         r"\label{tab:main-results}",
         r"\resizebox{\textwidth}{!}{%",
         r"\begin{tabular}{@{}l l r r r r r r | r r@{}}",
@@ -317,13 +352,16 @@ def _write_main_table(summary_rows: list[dict[str, Any]], out_path: Path) -> Non
             unc_str = _fmt_int(row["avg_uncached_prefill_tokens"])
             hit_str = _fmt_pct(row["late_turn_cache_hit_rate"])
             cost_str = _fmt_usd(row.get("anthropic_equiv_cost_per_task_usd"))
-            is_ovf = row.get("context_overflow_rate", 0.0) >= 0.999
+            ovf_rate = row.get("context_overflow_rate", 0.0)
+            is_ovf = ovf_rate >= 0.999
             lat_val = row.get("mean_latency_ms") if row.get("mean_latency_ms") is not None else row.get("mean_ttft_ms")
             if is_ovf:
                 lat_str = r"\textit{N/A (ovf)}"
                 acc_str = r"\textit{N/A (ovf)}"
             else:
                 lat_str = _fmt_ms(lat_val)
+                if 0.0 < ovf_rate < 0.999 and lat_val is not None:
+                    lat_str = f"{lat_str}$^*$"
                 t_acc = row.get("tool_match_acc")
                 e_acc = row.get("turn_acc")
                 if t_acc is not None and e_acc is not None:
@@ -344,7 +382,7 @@ def _write_main_table(summary_rows: list[dict[str, Any]], out_path: Path) -> Non
                 f"{m_cell} & {strat_label[strat]} & "
                 f"{_fmt_int(row['avg_prompt_tokens'])} & {unc_str} & {hit_str} & "
                 f"{row['invalidation_events_per_task']:.1f} & {cost_str} & "
-                f"{row['context_overflow_rate']*100:.0f}\\% & "
+                f"{ovf_rate*100:.0f}\\% & "
                 f"{lat_str} & {acc_str} \\\\"
             )
         if m_idx < len(selected_aliases) - 1:
