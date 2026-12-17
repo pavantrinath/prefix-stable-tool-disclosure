@@ -75,7 +75,7 @@ Consider a $T$-turn trajectory over a catalog $\mathcal{C}$ ($N=|\mathcal{C}|$) 
 
 \begin{figure}[t!]
   \centering
-  \includegraphics[width=0.81\textwidth]{figures/fig2_phase_diagram.pdf}
+  \includegraphics[width=0.73\textwidth]{figures/fig2_phase_diagram.pdf}
   \vspace{-0.18in}
   \caption{\textbf{Phase diagram of progressive tool disclosure.} \textbf{(a)} Analytical uncached-token crossover $T^*$ (Eq.~\ref{eq:crossover}) vs.\ empirical \texttt{sys\_mutate} token-volume crossovers on \textsc{Qwen2.5-7B} ($N=87$: diamonds; $N=20$: triangle; MAE = \textbf{0.29 turns}). Empty outputs ($T_{\text{out}}=0$) push $T^*$ to 27.1 turns; realistic $T_{\text{out}}=400\text{--}600$ drops $T^*$ to 8.3--9.7 turns. \textbf{(b)} Cross-session sharing ($T=10$): \texttt{frontload} wins on amortized uncached tokens at low $N$ and high $M$ via shared physical KV blocks \citep{agentkveviction2026}, up to the 32k context wall ($N\approx 95$), beyond which \texttt{pref\_stable} dominates.}
   \label{fig:phase-diagram}
