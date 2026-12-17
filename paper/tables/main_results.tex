@@ -3,7 +3,7 @@
 \footnotesize
 \renewcommand{\arraystretch}{0.88}
 \setlength{\tabcolsep}{3.0pt}
-\caption{Comparison of four disclosure strategies across three model families on MCPToolBench++ ($N=87$, 100 trajectories, 8--12 turns, $T_{\mathrm{out}}=400$, $B=16$, 32{,}768-token context limit). Left: tokenizer-derived KV estimates and modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: measured A100-40GB vLLM V1 mean turn latency (ms) and Tool / Exact-Turn accuracy ($^*$21\% of turns exceed 32{,}768 tokens and are excluded from latency).}
+\caption{Four disclosure strategies across three model families on MCPToolBench++ ($N=87$, 100 trajectories, 8--12 turns, $T_{\mathrm{out}}=400$, $B=16$, 32k context). Left: block-aligned cache estimates and modeled Anthropic-tier cost (\$3/1M, 1.25$\times$ write, 0.1$\times$ read). Right: A100-40GB vLLM V1 mean latency (ms) and Tool / Exact-Turn accuracy ($^*$21\% turns overflow; excluded from latency).}
 \label{tab:main-results}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}l l r r r r r r | r r@{}}
