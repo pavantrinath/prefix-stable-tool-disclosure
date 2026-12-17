@@ -116,12 +116,12 @@ def generate_phase_diagram(
     plt.rcParams.update(
         {
             "font.family": "serif",
-            "font.size": 8.5,
-            "axes.titlesize": 9.5,
-            "axes.labelsize": 8.5,
-            "legend.fontsize": 7.4,
-            "xtick.labelsize": 8,
-            "ytick.labelsize": 8,
+            "font.size": 9.8,
+            "axes.titlesize": 10.6,
+            "axes.labelsize": 9.8,
+            "legend.fontsize": 8.2,
+            "xtick.labelsize": 9.0,
+            "ytick.labelsize": 9.0,
         }
     )
 
@@ -137,13 +137,10 @@ def generate_phase_diagram(
             validations.append(rec)
 
     # Empirical Qwen2.5-7B schema parameters (measured on real MCPToolBench++ + MCP-Flow)
-    # At N=87: F = 24,845, I = 1,875 -> s_full ≈ 284 tok/tool, s_idx ≈ 20.8 tok/tool, base ≈ 65 tok
-    # Note: MCP-Flow distractors average slightly smaller (~170 tok/tool for N>87); fit exact piecewise linear F(N)
     s_base = 65.0
     s_idx = 20.8
 
     def full_schema_tokens(N: float) -> float:
-        # Exact fit to real MCPToolBench++ (N<=87: 284 tok/tool) + MCP-Flow (N>87: ~175 tok/tool)
         if N <= 87.0:
             return s_base + N * 284.8
         return s_base + 87.0 * 284.8 + (N - 87.0) * 172.0
@@ -151,19 +148,15 @@ def generate_phase_diagram(
     def index_tokens(N: float) -> float:
         return s_base + N * s_idx
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.0, 2.58), dpi=300)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.4, 2.75), dpi=300)
 
     # ------------------------------------------------------------------
     # Panel (a): Single-Session Backfire Phase Diagram (T_out vs Horizon T)
     # ------------------------------------------------------------------
     t_out_grid = np.linspace(0.0, 650.0, 300)
-    # Empirical linear map from configured T_out to total history added per turn H(T_out):
-    # Measured: Tout=0 -> H=74, Tout=200 -> H=357, Tout=400 -> H=620, Tout=600 -> H=866
     H_grid = 74.0 + 1.33 * t_out_grid
 
-    # N=87 primary curve (F-I = 22,970, p_SM = 0.885)
     t_star_87 = np.array([predict_t_star_sm_vs_fl(24845.0, 1875.0, h, 0.885, M=1.0) for h in H_grid])
-    # Reference contours for N=20 (F-I = 6,494, p=0.61) and N=300 (F-I = 54,620, p=0.90)
     t_star_20 = np.array([predict_t_star_sm_vs_fl(7000.0, 506.0, h, 0.61, M=1.0) for h in H_grid])
     t_star_300 = np.array([predict_t_star_sm_vs_fl(61000.0, 6380.0, h, 0.90, M=1.0) for h in H_grid])
 
@@ -171,11 +164,10 @@ def generate_phase_diagram(
     ax1.fill_between(t_out_grid, np.minimum(t_star_87, y_max), y_max, color="#fde2e2", alpha=0.80, zorder=1)
     ax1.fill_between(t_out_grid, 1.0, np.minimum(t_star_87, y_max), color="#e8f4fd", alpha=0.70, zorder=1)
 
-    ax1.plot(t_out_grid, t_star_87, color="#c0392b", lw=2.0, label=r"Analytical $T^*$ ($N=87$)", zorder=3)
-    ax1.plot(t_out_grid, t_star_20, color="#c0392b", lw=1.1, ls="--", alpha=0.70, label=r"$T^*$ ($N=20$)", zorder=2)
-    ax1.plot(t_out_grid, t_star_300, color="#7f1d1d", lw=1.1, ls=":", alpha=0.80, label=r"$T^*$ ($N=300$)", zorder=2)
+    ax1.plot(t_out_grid, t_star_87, color="#c0392b", lw=2.2, label=r"Analytic $T^*$ ($N=87$)", zorder=3)
+    ax1.plot(t_out_grid, t_star_20, color="#c0392b", lw=1.2, ls="--", alpha=0.75, label=r"$T^*$ ($N=20$)", zorder=2)
+    ax1.plot(t_out_grid, t_star_300, color="#7f1d1d", lw=1.2, ls=":", alpha=0.85, label=r"$T^*$ ($N=300$)", zorder=2)
 
-    # Plot empirical N=87 crossover points directly onto the theoretical curve!
     emp_87 = [v for v in validations if v["catalog_size"] == 87 and v["empirical_t_star_sm"] is not None]
     if emp_87:
         ax1.scatter(
@@ -183,9 +175,9 @@ def generate_phase_diagram(
             [v["empirical_t_star_sm"] for v in emp_87],
             color="#111827",
             marker="D",
-            s=30,
+            s=38,
             zorder=5,
-            label=r"Empirical $T^*$ ($N=87$)",
+            label=r"Empirical ($N=87$)",
         )
     emp_20 = [v for v in validations if v["catalog_size"] == 20 and v["empirical_t_star_sm"] is not None]
     if emp_20:
@@ -194,31 +186,31 @@ def generate_phase_diagram(
             [v["empirical_t_star_sm"] for v in emp_20],
             color="#d97706",
             marker="^",
-            s=34,
+            s=42,
             zorder=5,
-            label=r"Empirical $T^*$ ($N=20$)",
+            label=r"Empirical ($N=20$)",
         )
 
     ax1.text(
         455, 14.3,
-        "BACKFIRE REGIME ($N=87$)\n" + r"$\mathrm{sys\_mutate}$ worse than $\mathrm{frontload}$",
-        fontsize=6.5, fontweight="bold", color="#991b1b", ha="center",
-        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#fca5a5", alpha=0.90),
+        "Backfire regime ($N=87$)\n" + r"$\mathrm{sys\_mutate}$ > $\mathrm{frontload}$",
+        fontsize=7.9, fontweight="bold", color="#991b1b", ha="center",
+        bbox=dict(boxstyle="round,pad=0.24", fc="white", ec="#fca5a5", alpha=0.92),
     )
     ax1.text(
-        515, 2.7,
-        "Short-horizon regime\n" + r"($\mathrm{pref\_stable}$ still best)",
-        fontsize=6.4, color="#1e40af", ha="center",
-        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="#93c5fd", alpha=0.88),
+        505, 2.7,
+        "Short horizon\n" + r"($\mathrm{pref\_stable}$ best)",
+        fontsize=7.8, color="#1e40af", ha="center",
+        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#93c5fd", alpha=0.90),
     )
 
     ax1.set_xlim(0, 650)
     ax1.set_ylim(1, y_max)
-    ax1.set_xlabel(r"Tool Output Length $T_{\mathrm{out}}$ (tok/turn)")
-    ax1.set_ylabel(r"Conversation Horizon $T$ (turns)")
-    ax1.set_title(r"(a) Backfire Boundary $T^*$ vs. Empirical Crossover", fontsize=8.8)
+    ax1.set_xlabel(r"Tool Output $T_{\mathrm{out}}$ (tok/turn)")
+    ax1.set_ylabel(r"Horizon $T$ (turns)")
+    ax1.set_title(r"(a) Backfire Boundary $T^*$ vs. Empirical", fontsize=10.2)
     ax1.grid(True, ls=":", alpha=0.45)
-    ax1.legend(loc="lower left", fontsize=6.6, frameon=True, framealpha=0.94, handlelength=1.4, borderpad=0.28, labelspacing=0.20)
+    ax1.legend(loc="lower left", fontsize=7.6, frameon=True, framealpha=0.94, handlelength=1.4, borderpad=0.28, labelspacing=0.18)
 
     # ------------------------------------------------------------------
     # Panel (b): Multi-Tenant Cross-Session Sharing Phase Diagram (N vs M)
@@ -257,48 +249,48 @@ def generate_phase_diagram(
         N_grid[valid_mask],
         boundary_M[valid_mask],
         color="#15803d",
-        lw=1.9,
-        label=r"$C_{\mathrm{FL}}=C_{\mathrm{PS}}$ (uncached tok)",
+        lw=2.1,
+        label=r"$C_{\mathrm{FL}}=C_{\mathrm{PS}}$",
         zorder=3,
     )
     if overflow_N is not None:
-        ax2.axvline(overflow_N, color="#6d28d9", lw=1.8, ls="--", label=r"32k ctx wall ($N\approx 95$)", zorder=4)
+        ax2.axvline(overflow_N, color="#6d28d9", lw=2.0, ls="--", label=r"32k wall ($N\approx 95$)", zorder=4)
 
-    ax2.scatter([87, 300], [1.0, 1.0], color="#1d4ed8", marker="*", s=62, zorder=6, label="Eval points ($M=1$)")
+    ax2.scatter([87, 300], [1.0, 1.0], color="#1d4ed8", marker="*", s=74, zorder=6, label="Evaluated ($M=1$)")
 
     ax2.text(
         52, 15.6,
-        r"$\mathrm{frontload}$ wins" + "\n(shared KV,\n" + r"low $N$, high $M$)",
-        fontsize=6.2, fontweight="bold", color="#166534", ha="center",
-        bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="#86efac", alpha=0.90),
+        r"$\mathrm{frontload}$" + "\nwins\n" + r"(high $M$)",
+        fontsize=7.6, fontweight="bold", color="#166534", ha="center",
+        bbox=dict(boxstyle="round,pad=0.20", fc="white", ec="#86efac", alpha=0.92),
     )
     ax2.text(
-        52, 7.6,
-        r"$\mathrm{pref\_stable}$ wins" + "\n(below curve)",
-        fontsize=6.1, fontweight="bold", color="#1e40af", ha="center",
-        bbox=dict(boxstyle="round,pad=0.16", fc="white", ec="#93c5fd", alpha=0.90),
+        52, 7.8,
+        r"$\mathrm{pref\_stable}$" + "\nwins",
+        fontsize=7.5, fontweight="bold", color="#1e40af", ha="center",
+        bbox=dict(boxstyle="round,pad=0.18", fc="white", ec="#93c5fd", alpha=0.92),
     )
     ax2.annotate(
-        "", xy=(52, 2.2), xytext=(52, 5.5),
-        arrowprops=dict(arrowstyle="->", color="#1e40af", lw=1.0),
+        "", xy=(52, 2.2), xytext=(52, 5.4),
+        arrowprops=dict(arrowstyle="->", color="#1e40af", lw=1.2),
         zorder=5,
     )
     ax2.text(
-        210, 13.8,
-        r"$\mathrm{frontload}$ overflows 32k" + "\n" + r"$\mathrm{pref\_stable}$ strictly dominates" + "\n" + r"($\mathrm{sys\_mutate}$ dominated everywhere)",
-        fontsize=6.4, fontweight="bold", color="#5b21b6", ha="center",
-        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#c4b5fd", alpha=0.92),
+        212, 13.9,
+        r"$\mathrm{frontload}$ > 32k" + "\n" + r"$\mathrm{pref\_stable}$ dominates",
+        fontsize=8.0, fontweight="bold", color="#5b21b6", ha="center",
+        bbox=dict(boxstyle="round,pad=0.26", fc="white", ec="#c4b5fd", alpha=0.92),
     )
 
     ax2.set_xlim(10, 320)
     ax2.set_ylim(0.5, 20)
     ax2.set_xlabel(r"Real MCP Catalog Size $N$")
-    ax2.set_ylabel(r"Shared-Prefix Sessions $M$")
-    ax2.set_title(r"(b) Cross-Session Sharing Regimes ($T=10$)", fontsize=8.8)
+    ax2.set_ylabel(r"Shared Sessions $M$")
+    ax2.set_title(r"(b) Cross-Session Sharing ($T=10$)", fontsize=10.2)
     ax2.grid(True, ls=":", alpha=0.45)
-    ax2.legend(loc="lower right", fontsize=6.5, frameon=True, framealpha=0.94, handlelength=1.4, borderpad=0.28, labelspacing=0.20)
+    ax2.legend(loc="lower right", fontsize=7.6, frameon=True, framealpha=0.94, handlelength=1.4, borderpad=0.28, labelspacing=0.18)
 
-    plt.tight_layout(pad=0.6, w_pad=1.2)
+    plt.tight_layout(pad=0.5, w_pad=1.0)
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_pdf, bbox_inches="tight")
     plt.close(fig)
