@@ -44,8 +44,8 @@ However, production serving engines---vLLM \citep{kwon2023vllm}, SGLang \citep{z
 \section{Analytical Crossover Model and Disclosure Design Space}
 \begin{figure}[t!]
   \centering
-  \includegraphics[width=0.84\textwidth]{figures/fig1_turn_invalidation.pdf}
-  \vspace{-0.17in}
+  \includegraphics[width=0.78\textwidth]{figures/fig1_turn_invalidation.pdf}
+  \vspace{-0.18in}
   \caption{Tokenizer-derived ($B=16$) turn-by-turn KV-cache dynamics on $N=87$ real \textsc{MCPToolBench++} tools (100 trajectories, $T_{\text{out}}=400$; solid = \textsc{Qwen2.5-7B}, faint = \textsc{Llama-3.1-8B}). \textbf{(a)} \texttt{turn\_replace} and \texttt{sys\_mutate} suffer linearly growing uncached prefill as tool outputs accumulate, while \texttt{pref\_stable} stays flat near $\sim$1.2k tok/turn without \texttt{frontload}'s turn-1 spike. \textbf{(b)} Estimated $B=16$ prefix-match rate climbs toward $\sim$90\% under \texttt{pref\_stable} but collapses under system-mutating strategies.}
   \label{fig:turn-invalidation}
 \end{figure}
