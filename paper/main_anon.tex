@@ -1,0 +1,126 @@
+\documentclass[10pt]{article}
+
+\usepackage{iclr2027_workshop}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\newcommand{\pending}{\textcolor{gray}{\textit{--$^\dagger$}}}
+\input{tables/metrics_macros.tex}
+
+\title{The Prefix Tax of Progressive Tool Disclosure in LLM Agents}
+
+\author{
+  Anonymous authors \\
+  Paper under double-blind review
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Progressive tool disclosure trims prompt length in multi-turn LLM agents by loading only top-$k$ retrieved tool schemas per turn instead of frontloading an entire catalog. On serving engines with exact-prefix KV caching, however, shorter prompts can run slower. When an agent edits the system prompt or tool header each turn (replacing active schemas or appending new ones), every token after the edit loses prefix-cache eligibility, forcing repeated prefill of accumulated conversation history and tool outputs. We derive closed-form boundaries for the uncached-token crossover turn $T^*$, cache-pricing threshold $\alpha^*$, and cross-session sharing regime $M$. We evaluate tokenizer prefix dynamics across deployed Model Context Protocol (MCP) catalogs from $N=20$ to $1{,}000$, and run A100-40GB vLLM V1 GPU measurements at $N=87$ and $300$. At $N=87$ on Qwen2.5-7B and Llama-3.1-8B, \texttt{turn\_replace} and \texttt{sys\_mutate} cut prompt length over $3\times$ yet run 3.3--7.3\% slower than \texttt{frontload}, and double streaming TTFT at concurrency $C=16$. Crucially, disabling prefix caching removes this inversion and collapses the matched task-weighted latency gap between \texttt{sys\_mutate} and append-only inline disclosure (\texttt{pref\_stable}) from $-153.2$\,ms to $-7.2$\,ms ($\Delta_{\text{DiD}} = -145.9$\,ms, $p = 0.0001$). Across Qwen2.5-7B, Llama-3.1-8B, and Gemma-3-4B ($N=87$ and $300$), \texttt{pref\_stable} cuts estimated uncached prefill by 53.7--60.6\%, mean turn latency by 15.0--24.4\% (28.5--45.1\% at Turn~12), and modeled cost by 41.6--49.9\%, while revealing model-dependent long-range recall trade-offs.
+\end{abstract}
+
+\section{Introduction}
+Tool-using LLM agents increasingly connect to external services via the Model Context Protocol (MCP) \citep{anthropic2024mcp}, spanning browsers, filesystems, search, mapping, finance, and payments. Real MCP definitions are verbose: in MCPToolBench++ \citep{fan2025mcptoolbenchpp}, schemas average 834 characters and reach 4.6\,KB. Frontloading all $N=87$ tools takes 24--31k tokens before Turn~1, degrades tool selection \citep{qin2024toolllm,patil2024gorilla}, and overflows a 32k context window by $N=300$. Progressive tool disclosure \citep{fei2025mcpzero,sadani2026toolattention} avoids upfront bloat by keeping compact summaries in the system prompt and inserting full schemas only for top-$k$ tools.
+
+This layout clashes with how production inference engines serve multi-turn agents. vLLM \citep{kwon2023vllm}, SGLang \citep{zheng2024sglang}, and commercial prompt caches \citep{lumer2026dontbreak,puq2026tokens} reuse KV states strictly over exact token prefixes aligned to block boundaries ($B=16$). Rewriting the system prompt or tool header invalidates cached KV states across all prior turns and 200--600 token tool outputs, so prompts more than $3\times$ shorter than frontloading can require more uncached prefill and higher serving latency.
+
+We study this prefix tax analytically and empirically. We derive closed-form conditions for when prefix-mutating disclosure overtakes frontloading in uncached token volume ($T^*$), when cached-API pricing turns that overhead into higher monetary cost ($\alpha^*$), and when cross-session sharing ($M$) still favors frontloading. On unmodified vLLM V1, we isolate schema placement across three model families, pure BM25 retrieval, concurrent serving, and a closed-loop sandbox, confirm causality via a matched cache-disabled intervention, and quantify long-range recall limits.
+
+\section{Analytical Crossover Model and Disclosure Strategies}
+Consider a $T$-turn trajectory over catalog $\mathcal{C}$ ($N=|\mathcal{C}|$) with full-schema prefix length $F$, compact-index length $I \ll F$, average per-turn history $H = \bar{T}_{\text{user}} + \bar{T}_{\text{asst}} + \bar{T}_{\text{out}}$, and total disclosed schema tokens $D_{\text{tot}}(T) = \sum_{t=1}^T D_t \le F - I$. Under block-aligned exact-prefix caching ($B=16$), tokenizer-estimated reused prefix tokens at turn $t$ are $C_t^{(B)} = B\lfloor \mathrm{LCP}(P_{t-1},P_t)/B\rfloor$ and uncached input volume is $U_t = |P_t| - C_t^{(B)}$. When $M \ge 1$ sessions share a static catalog prefix in physical KV blocks \citep{agentkveviction2026}, cold-start prefill amortizes by $1/M$. Under sustained within-session cache residency and per-turn prefix-mutation probability $p \in (0,1]$, cumulative uncached input token volume (distinct from total attention FLOPs) satisfies:
+\begin{equation}
+  C_{\text{FL}}(T) \approx \frac{F}{M} + TH,\;\;
+  C_{\text{PS}}(T) \approx \frac{I}{M} + TH + D_{\text{tot}}(T),\;\;
+  C_{\text{SM}}(T) \gtrsim \frac{I}{M} + TH + pH\frac{T(T-1)}{2}.
+  \label{eq:cum-uncached}
+\end{equation}
+\begin{figure}[t!]
+  \centering
+  \includegraphics[width=0.73\textwidth]{figures/fig1_turn_invalidation.pdf}
+  \vspace{-0.14in}
+  \caption{Tokenizer-derived ($B=16$) KV dynamics on $N=87$ real MCPToolBench++ tools (100 trajectories, $T_{\text{out}}=400$; solid: Qwen2.5-7B, faint: Llama-3.1-8B). (a)~Both \texttt{turn\_replace} and \texttt{sys\_mutate} incur linearly growing uncached prefill as tool outputs accumulate, whereas \texttt{pref\_stable} stays near 1.2k tokens/turn without \texttt{frontload}'s Turn-1 spike. (b)~Estimated prefix-match rate nears 90\% under \texttt{pref\_stable} but collapses under mutating headers.}
+  \label{fig:turn-invalidation}
+\end{figure}
+\textbf{Disclosure strategies.} We evaluate four prompt layouts over identical retrieved tool sets: (1)~frontloading all $N$ schemas upfront (\texttt{frontload}, FL), where prior prefixes stay reusable on $t\ge 2$ but $F$ overflows context at large $N$; (2)~replacing top-$k$ schemas in the system prompt each turn (\texttt{turn\_replace}, PTR, $p_{\text{PTR}}\approx 0.99$), minimizing length while invalidating history nearly every turn; (3)~appending newly retrieved schemas to the system/tool prefix (\texttt{sys\_mutate}, SM), incurring quadratic cumulative uncached history volume $\Theta(pHT^2)$ when $p>0$; and (4)~keeping the system prompt fixed (base instructions plus compact index $I$) and appending newly disclosed schemas $\Delta_t$ inline inside a \texttt{<disclosed\_tool\_schemas>} block right before user turn $u_t$ (\texttt{pref\_stable}, PS). Under PS, prior tokens keep fixed positions for exact-prefix reuse, preserving \texttt{user}/\texttt{assistant} alternation and system-folded templates (Gemma-2).
+
+\textbf{Crossover, sharing, and pricing boundaries.} Equating $C_{\text{SM}}(T^*) = C_{\text{FL}}(T^*)$ yields the uncached-token crossover turn $T^*$, while $C_{\text{FL}} < C_{\text{PS}}$ specifies when cross-session sharing lets \texttt{frontload} win on amortized uncached tokens within context limit $L_{\max}$. Under cache write/read multipliers $(\beta, \alpha)$, monetary backfire against \texttt{frontload} ($\beta U_{\text{SM}}+\alpha K_{\text{SM}} > \beta U_{\text{FL}}+\alpha K_{\text{FL}}$) occurs iff $\alpha < \alpha^* = \beta(U_{\text{SM}}-U_{\text{FL}})/(K_{\text{FL}}-K_{\text{SM}})$:
+\begin{equation}
+  T^* \approx \frac{1 + \sqrt{1 + \frac{8(F - I)}{M p H}}}{2},
+  \qquad
+  C_{\text{FL}} < C_{\text{PS}} \iff M > \frac{F - I}{D_{\text{tot}}(T)} \;\wedge\; F + TH \le L_{\max}.
+  \label{eq:crossover}
+\end{equation}
+
+\input{tables/main_results.tex}
+
+\section{Experimental Setup}
+\textbf{Real MCP catalogs and controlled retrieval.} We combine all six domains of MCPToolBench++ \citep{fan2025mcptoolbenchpp} (87 real tools, 1,449 tasks) with 1,200 deployed MCP schemas from MCP-Flow \citep{mcpflow2026}, giving real catalogs up to $N=1{,}000$ without synthetic padding. Main runs evaluate 100 trajectories per model ($\sim$1,000 turns/model, $2.5\times$ \citealp{lumer2026dontbreak}), sampling $T\in[8,12]$ turns with 20\% tool reuse ($n=96$ turns at schema age $\ge 4$, \citealp{liu2024lost}). Retrieved sets $R_t$ ($k=3$/turn) are identical across strategies under both oracle-with-BM25-distractors and pure BM25 (84.7\% Recall@3 at $N=87$, 50 tasks on Qwen2.5-7B and Llama-3.1-8B). Structured tool outputs are calibrated to $T_{\text{out}}=400$ tokens/turn and ablated over $\{0, 200, 400, 600\}$.
+
+\textbf{Models, telemetry, and scope.} Table~\ref{tab:main-results} reports GPU execution on Qwen2.5-7B \citep{qwen2024qwen25}, Llama-3.1-8B \citep{grattafiori2024llama3}, and Gemma-3-4B \citep{gemmateam2025gemma3}. We also verify tokenizer prefix reuse on system-folded Gemma-2-9B \citep{gemmateam2024gemma2} (8k context), where \texttt{pref\_stable} cuts estimated uncached prefill by 60.4\% at $N=87$ without a system role. Table~\ref{tab:main-results} separates tokenizer-derived $B=16$ prefix-match estimates and modeled Anthropic-tier costs (\$3/1M base, $\beta=1.25$, $\alpha=0.10$) from measured A100-40GB vLLM V1 offline turn latency (\texttt{LLM.generate}, FlashAttention-2, 32,768-token limit). Streaming TTFT is measured separately on \texttt{vllm serve} ($C \in \{1, 4, 8, 16\}$). Turns exceeding 32,768 tokens are excluded from latency ($^*$ in Table~\ref{tab:main-results}); GPU conclusions apply to this serving stack.
+
+\begin{figure}[t!]
+  \centering
+  \includegraphics[width=0.83\textwidth]{figures/fig2_phase_diagram.pdf}
+  \vspace{-0.14in}
+  \caption{Phase diagram of progressive tool disclosure. (a)~Analytical token-volume crossover $T^*$ (Eq.~\ref{eq:crossover}) vs.\ empirical \texttt{sys\_mutate} crossovers on Qwen2.5-7B ($N=87$ diamonds, $N=20$ triangle; MAE = 0.29 turns). Empty outputs ($T_{\text{out}}=0$) push $T^*$ to 27.1 turns; $T_{\text{out}}=400\text{--}600$ drops $T^*$ to 8.3--9.7 turns. (b)~Cross-session sharing ($T=10$): \texttt{frontload} wins on amortized uncached tokens at small $N$ and high $M$ via shared KV blocks \citep{agentkveviction2026} up to the 32k context wall ($N\approx 95$), beyond which \texttt{pref\_stable} dominates.}
+  \label{fig:phase-diagram}
+\end{figure}
+
+\section{Results and Analysis}
+\textbf{Placement isolation, latency inversion, and pricing.} Table~\ref{tab:main-results} compares all four strategies at $N=87$. Because \texttt{sys\_mutate} and \texttt{pref\_stable} share identical retrieved tools and trajectories with only 0.90--1.04\% prompt-length difference, their gap isolates schema placement. Across all three GPU-executed families, moving newly disclosed schemas from the system prefix to the inline suffix cuts estimated uncached prefill by 59.5--60.6\%, mean A100 turn latency by 18.8--21.6\% (28.5--40.5\% at Turn~12), and modeled cost by 48.5--49.9\%, while lifting tool accuracy by 1.4--1.7\,pp. Relative to \texttt{frontload} on Qwen2.5-7B and Llama-3.1-8B (0\% overflow), both mutating baselines confirm a GPU latency inversion despite prompts over $3\times$ shorter (\texttt{turn\_replace}: +3.3--3.6\%; \texttt{sys\_mutate}: +7.0--7.3\% slower). On Gemma-3-4B, \texttt{frontload} overflows 21.2\% of turns and is excluded from latency comparisons. Under $\alpha=0.10$, mutating baselines stay 16.5--24.6\% cheaper than \texttt{frontload} due to cached-read fees on 25--28k tokens/turn; monetary backfire requires $\alpha < \alpha^* = 0.046\text{--}0.054$ (\texttt{turn\_replace}) or $0.023\text{--}0.030$ (\texttt{sys\_mutate}). Meanwhile, \texttt{pref\_stable} beats \texttt{sys\_mutate} across all $\alpha \in [0, 0.50]$, saving 59.5--60.5\% at $\alpha=0$, 48.5--49.7\% at $\alpha=0.10$, and 21.4--22.4\% at $\alpha=0.50$.
+
+\textbf{Matched causal control.} Running the same $n=30$ tasks on Qwen2.5-7B ($N=87$) with prefix caching on vs.\ off isolates causality (task-weighted means). With caching on, \texttt{pref\_stable} beats \texttt{sys\_mutate} by $-153.2$\,ms (584.3 vs.\ 737.5\,ms). With caching off, \texttt{frontload} slows $4.2\times$ (715.6 to 3,019.9\,ms), removing the latency inversion (\texttt{turn\_replace} is fastest at 852.4\,ms), and the \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} gap collapses to $-7.2$\,ms (1,047.3 vs.\ 1,054.5\,ms, $p=0.19$). The matched interaction is $\Delta_{\text{DiD}} = -145.9$\,ms (95\% paired CI $[-160.0, -132.1]$, $p=0.0001$).
+
+\textbf{Concurrency and BM25 retrieval.} Under concurrent \texttt{vllm serve} (Qwen2.5-7B, $N=87$), \texttt{frontload} TTFT drops from 436.4\,ms ($C=1$) to 174.1\,ms ($C=4$) via cross-session sharing (Figure~\ref{fig:phase-diagram}b), while at $C=16$ mutating baselines hit 1,228.5--1,245.0\,ms (double \texttt{frontload}'s 610.5\,ms); \texttt{pref\_stable} hits 443.2\,ms ($-63.9\%$ vs.\ \texttt{sys\_mutate}) and $1.91\times$ throughput (5.61 vs.\ 2.94 turns/s). On pure BM25 (50 tasks), \texttt{pref\_stable} cuts latency 21.6\% on Qwen2.5-7B (+2.4\,pp tool accuracy) and 19.5\% on Llama-3.1-8B ($-1.2$\,pp, 90.6\% vs.\ 91.8\%).
+
+\textbf{Closed-loop execution.} In a sandboxed multi-step agent without teacher forcing (40 five-subgoal tasks, Qwen2.5-7B, $N=87$, BM25, schema validation and retry recovery), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} removes invalidations (0.0 vs.\ 2.6/task), raises task success from 65.0\% (26/40) to 67.5\% (27/40; sub-goals 74.5\% to 77.0\%) at 6.42 vs.\ 6.22 tool calls/task, and cuts modeled cost per successful task by 22.3\% (\$0.058 vs.\ \$0.075). Unpaired completed-task latency is 4.32\,s ($n=27$) vs.\ 4.19\,s ($n=26$) because the extra task solved only by \texttt{pref\_stable} is longer; on the $n=26$ mutually completed tasks, \texttt{pref\_stable} cuts latency by 2.5\% (4.09 vs.\ 4.19\,s).
+
+\textbf{Scaling, crossover accuracy, and long-range recall.} At $N=300$, \texttt{frontload} overflows 100\% of turns across all three models, while \texttt{pref\_stable} cuts mean latency vs.\ \texttt{sys\_mutate} by 22.4\% on Qwen2.5-7B, 24.4\% on Llama-3.1-8B, and 15.0\% on Gemma-3-4B (Turn-12: 42.3\%, 45.1\%, 28.5\%) and lifts tool accuracy 0.8--2.1\,pp. Across $T_{\text{out}} \in \{200, 400, 600\}$ and $N \in \{20, 87\}$, Equation~\ref{eq:crossover} matches empirical token-volume crossovers within 0.29 turns MAE (Figure~\ref{fig:phase-diagram}a) and predicts no crossover within 12 turns at $T_{\text{out}}=0$ ($T^*=27.1$). On schemas reused after $\ge 4$ turns ($n=96$ at $N=87$), \texttt{pref\_stable} vs.\ \texttt{sys\_mutate} scores 68.8\% [58.9, 77.1] vs.\ 66.7\% [56.8, 75.3] on Qwen2.5-7B (+2.1\,pp), 54.2\% [44.2, 63.8] vs.\ 57.3\% [47.3, 66.7] on Llama-3.1-8B ($-3.1$\,pp), and 46.9\% [37.2, 56.8] vs.\ 58.3\% [48.3, 67.7] on Gemma-3-4B ($-11.5$\,pp), indicating a model-dependent recall trade-off (mild at 7--8B, pronounced at 4B).
+
+\begin{table}[t!]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{0.86}
+\setlength{\tabcolsep}{4.5pt}
+\caption{Comparison with concurrent cache-aware tool-disclosure and agent-caching studies.}
+\label{tab:prior-work}
+\begin{tabular}{@{}l c c c c c@{}}
+\toprule
+Work & Models & Engine & Analytic Bounds & Cache-Off & GPU Eval \\
+\midrule
+Manus Logit Masking \citep{ji2025manus} & Single & Sampler & No & No & None \\
+Anthropic \texttt{defer\_loading} \citep{anthropic2025defer} & Single & Proprietary & No & No & None \\
+CacheRouter \citep{li2026cacherouter} & 2-model & Unmodified & No & No & 1 family \\
+Residency Is Not Enough \citep{castro2026residency} & Single & Serving & No & No & Traces \\
+\textbf{This work} & \textbf{Single} & \textbf{Unmodified} & \textbf{$T^*, \alpha^*, M$} & \textbf{Matched DiD} & \textbf{3 families} \\
+\bottomrule
+\end{tabular}
+\vspace{-0.10in}
+\end{table}
+
+\section{Related Work, Limitations, and Conclusion}
+\textbf{Related work.} Tool agents \citep{yao2023react,qin2024toolllm,patil2024gorilla}, MCP benchmarks \citep{fan2025mcptoolbenchpp,mcpflow2026}, and lazy retrieval \citep{fei2025mcpzero,sadani2026toolattention} shrink prompts without modeling prefix invalidation. Table~\ref{tab:prior-work} situates cache-aware work \citep{ji2025manus,anthropic2025defer,li2026cacherouter,castro2026residency}; non-prefix reuse \citep{gim2024promptcache,thu2026cacheeng} and API audits \citep{lumer2026dontbreak,puq2026tokens} target orthogonal layers.
+
+\textbf{Limitations and conclusion.} GPU results reflect A100-40GB vLLM V1; recall drops on Gemma-3-4B ($-11.5$\,pp) and Llama-3.1-8B ($-3.1$\,pp) motivate adaptive refresh over 32--64 turns. Beyond the predicted uncached-token crossover, shorter prompts can incur higher serving latency, as observed on Qwen2.5-7B and Llama-3.1-8B. Inline append-only disclosure removes invalidations, cuts latency 15--45\% (64\% TTFT, $C=16$) and cost 42--50\% (22.3\% closed-loop), improving aggregate tool accuracy under controlled retrieval while exposing model-dependent long-range recall trade-offs.
+
+\clearpage
+\small
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
